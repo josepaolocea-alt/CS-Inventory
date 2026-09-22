@@ -2228,8 +2228,32 @@ function activationRowsHTML(a={}) {
     ${a.provActDate ? `<div class="deact-hist-row"><span style="color:var(--t3)">Provider Activation</span> ${fmt(a.provActDate)}</div>` : ''}
     ${(showRoute && a.route) ? `<div class="deact-hist-row"><span style="color:var(--t3)">Route Request by</span> ${esc(a.route)}</div>` : ''}`;
 }
+// Audit timestamps (reservedAt/deactivatedAt/updatedAt) are stored as UTC ISO, while the
+// record's own date fields are plain YYYY-MM-DD run through fmt(). Showing one as
+// "Sep 22, 2026" next to the other as "09/18/2026" made the history read like two
+// different logs, so timestamps are converted to the viewer's local day and then
+// formatted as MM/DD/YYYY like every other date in the app.
 function metaDate(v) {
-  return v ? new Date(v).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}) : '—';
+  if (!v) return '—';
+  const d = new Date(v);
+  if (isNaN(d.getTime())) return '—';
+  return fmt(d.toLocaleDateString('en-CA'));
+}
+// Sort key for the merged history timeline: the calendar day shown on the card, as a
+// local YYYY-MM-DD string so it compares lexicographically. Stored date fields
+// (deactDate) are already that shape; audit timestamps are UTC ISO and have to be
+// converted to the viewer's local day first, same as the log date filters.
+function historySortDay(v) {
+  if (!v) return '';
+  const s = String(v);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const d = new Date(s);
+  return isNaN(d.getTime()) ? '' : d.toLocaleDateString('en-CA');
+}
+// Newest first, falling back to the recorded timestamp when two entries share a day.
+// Entries with no date at all sink to the bottom.
+function historyNewestFirst(a, b) {
+  return (b.day || '').localeCompare(a.day || '') || String(b.at || '').localeCompare(String(a.at || ''));
 }
 function currentActivationHTML(r) {
   // Provider/product details can legitimately remain on an Available number.
@@ -2268,13 +2292,16 @@ function historySectionHTML(r, sectionIndex='04') {
       if ((snapshot.client || '') === (r.client || '')) { currentReservationIndex = i; break; }
     }
   }
-  const reserved = reservationHistory.length ? reservationHistory
+  const reserved = reservationHistory
     .map((h,index) => ({h,index}))
     .filter(({index}) => index !== currentReservationIndex)
     .reverse()
     .map(({h,index}) => {
       const reservation = {...(h.reservation || {}), status:'Reserved'};
-      return `
+      return {
+        day: historySortDay(h.reservedAt),
+        at: h.reservedAt || '',
+        html: `
         <div class="deact-hist-entry res-hist-entry">
           <div class="deact-hist-top">
             <span class="deact-hist-client">${esc(reservation.client || 'Reservation Details')}</span>
@@ -2286,9 +2313,10 @@ function historySectionHTML(r, sectionIndex='04') {
           <div class="hist-subtitle">Reservation Details</div>
           ${activationRowsHTML(reservation)}
           <div class="deact-hist-meta">reserved by ${esc(h.reservedBy || '—')} · ${metaDate(h.reservedAt)}</div>
-        </div>`;
-    }).join('') : '';
-  const deact = history.length ? history.map((h, index) => ({h, index})).reverse().map(({h, index}) => {
+        </div>`
+      };
+    });
+  const deact = history.map((h, index) => ({h, index})).reverse().map(({h, index}) => {
     // Older history entries may have the client only in previousClient. Use it as
     // a display fallback so both Activation and Deactivation details identify the client.
     const activation = {...(h.activation || {}), client:(h.activation?.client || h.previousClient || '')};
@@ -2298,7 +2326,10 @@ function historySectionHTML(r, sectionIndex='04') {
     const postedDT = (h.postedDate || h.postedHour)
       ? `${h.postedDate ? fmt(h.postedDate) : ''}${h.postedHour ? ` ${h.postedHour}:${h.postedMin||'00'}` : ''}`.trim()
       : '';
-    return `
+    return {
+      day: historySortDay(h.deactDate || h.deactivatedAt),
+      at: h.deactivatedAt || '',
+      html: `
       <div class="deact-hist-entry">
         <div class="deact-hist-top">
           <span class="deact-hist-client">${esc(h.previousClient || activation.client || '—')}</span>
@@ -2315,9 +2346,15 @@ function historySectionHTML(r, sectionIndex='04') {
         ${postedCaptured ? `<div class="deact-hist-row"><span style="color:var(--t3)">Previously Posted</span> ${esc(postedLabel)}</div>${postedDT ? `<div class="deact-hist-row"><span style="color:var(--t3)">Posted Date &amp; Time</span> ${esc(postedDT)}</div>` : ''}` : ''}
         ${h.remarks ? `<div class="deact-hist-row"><span style="color:var(--t3)">Remarks</span> ${esc(h.remarks)}</div>` : ''}
         <div class="deact-hist-meta">by ${esc(h.deactivatedBy||'—')} · ${metaDate(h.deactivatedAt)}</div>
-      </div>`;
-  }).join('') : '';
-  return (current || reserved || deact) ? `<div class="ds entry-section entry-history-section">${entrySectionHeading(sectionIndex,'Record history','Reservations, activations, and deactivations in reverse chronological order.')}${current}${reserved}${deact}</div>` : '';
+      </div>`
+    };
+  });
+  // Reservations and deactivations live in two separate arrays on the record. Rendering
+  // one group after the other puts every reservation above every deactivation regardless
+  // of date, which buries the newest event in the middle of the list — so merge them
+  // into a single timeline and sort by the date each card actually shows.
+  const timeline = [...reserved, ...deact].sort(historyNewestFirst).map(e => e.html).join('');
+  return (current || timeline) ? `<div class="ds entry-section entry-history-section">${entrySectionHeading(sectionIndex,'Record history','Reservations, activations, and deactivations in reverse chronological order.')}${current}${timeline}</div>` : '';
 }
 
 // Canonical (key-order independent) serialisation, used to tell "the same history entry"
