@@ -207,22 +207,42 @@ function latestPostingTime({exclude} = {}) {
   return latest;
 }
 
-// Rank confirmed postings by their business date and time. The time at which
-// someone entered or edited HH:MM is deliberately separate from this readout.
+// Prefer the recorded posting date. When it is blank, use the local day the
+// time was assigned, or the record's creation day for older data.
+function confirmedPostingDay(record) {
+  const date = sanitizeDate(record.postedDate);
+  if (date) return date;
+  for (const value of [record.postedTimeAt, record.createdAt]) {
+    if (!value) continue;
+    const stamp = new Date(value);
+    if (Number.isFinite(stamp.getTime())) {
+      return `${stamp.getFullYear()}-${pad2(stamp.getMonth() + 1)}-${pad2(stamp.getDate())}`;
+    }
+  }
+  return '';
+}
+
 function latestConfirmedPosting() {
   let latest = null, latestKey = '';
+  let undated = null;
   for (const r of DB) {
     if (canonPostedStatus(r.postedStatus) !== 'Posted') continue;
     const info = recordPostingTime(r);
     if (!info) continue;
-    const date = sanitizeDate(r.postedDate);
-    const key = `${date || '0000-00-00'}T${info.time}`;
+    const date = confirmedPostingDay(r);
+    if (!date) {
+      if (!undated || info.time > undated.time) undated = info;
+      continue;
+    }
+    const key = `${date}T${info.time}`;
     if (key > latestKey) {
       latest = info;
       latestKey = key;
     }
   }
-  return latest;
+  // Legacy rows without any date metadata can still advance the counter. A
+  // known earlier day, in contrast, cannot override a confirmed rollover.
+  return undated && (!latest || undated.time > latest.time) ? undated : latest;
 }
 
 // Keep assignments ordered even when a new save follows a batch within milliseconds.
