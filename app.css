@@ -2038,6 +2038,46 @@ html[data-dark]{color-scheme:dark}
 }
 .entry-identity > .fg{min-width:0}
 .entry-required{color:var(--err)}
+.client-field-heading{display:flex;align-items:center;gap:6px;justify-content:space-between;flex-wrap:wrap}
+#moForm > .fg:has(> .client-field-heading),#beForm > .fg:has(> .client-field-heading){min-width:0}
+.client-field-heading .new-client-btn{
+  min-height:1.6rem;
+  height:auto;
+  padding:2px 7px;
+  white-space:nowrap;
+}
+.new-client-btn[hidden],.client-name-dialog:not([open]){display:none}
+.client-name-dialog{
+  margin:auto;
+  width:min(26rem,calc(100% - 2rem));
+  background:var(--theme-surface);
+  border-color:var(--theme-line);
+  color:var(--theme-text);
+}
+.client-name-dialog::backdrop{background:rgba(0,0,0,.55)}
+.client-name-dialog .mo-head h2{font-size:1.25rem}
+.client-name-dialog .fc{height:40px}
+.client-name-dialog .fg{gap:7px}
+.client-name-dialog small{color:var(--theme-muted)}
+.client-name-error{color:var(--theme-text);font-size:.8rem;font-weight:600}
+.client-name-dialog :is(.fc,.btn):focus-visible,.sel-chip-edit:focus-visible{
+  outline:2px solid var(--accent);
+  outline-offset:2px;
+}
+.sel-chip-edit{
+  display:grid;
+  place-items:center;
+  width:24px;
+  height:24px;
+  padding:3px;
+  border:1px solid transparent;
+  border-radius:4px;
+  background:transparent;
+  color:var(--mm-silver);
+  cursor:pointer;
+}
+.sel-chip-edit:hover,.sel-chip-edit:focus-visible{background:var(--mm-mid);border-color:var(--mm-silver)}
+.sel-chip-edit svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
 :is(#moOv,#beOv) :is(#moForm,#beForm) .fsect{
   display:grid;
   grid-template-columns:34px minmax(0,1fr);

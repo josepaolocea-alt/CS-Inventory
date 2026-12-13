@@ -180,14 +180,15 @@ function stepMinute(h, m) {
   if (h > 23) { h = 0; }
   return { h, m };
 }
-// The badge and the next assignment both follow the most recently set time. An earlier
-// cycle's 23:59 must not outrank a newer 00:00. Legacy rows without a timestamp still
-// use the highest HH:MM as the starting point until a new time is set.
-function latestPostedInfo(exclude) {
+// Find the most recently assigned time, optionally among confirmed postings only.
+// Assignment order handles midnight rollover. Legacy times without a timestamp
+// fall back to their HH:MM order.
+function latestPostingTime({exclude, postedOnly = false} = {}) {
   let latest = null, latestStamp = -Infinity, latestMinute = -1;
   for (const r of DB) {
     if (exclude?.has(r.id)) continue;
     if (r.postedHour === '' || r.postedHour == null) continue;
+    if (postedOnly && canonPostedStatus(r.postedStatus) !== 'Posted') continue;
     const h = Number(r.postedHour);
     const m = Number(r.postedMin || 0);
     if (!Number.isInteger(h) || h < 0 || h > 23 || !Number.isInteger(m) || m < 0 || m > 59) continue;
@@ -223,19 +224,21 @@ function stampEditedPostingTime(previous, changes, stamp) {
   if (String(hour) === String(oldHour) && String(minute) === String(oldMinute)) return;
   changes.postedTimeAt = hour === '' ? '' : (stamp ?? new Date(nextPostingStampMs()).toISOString());
 }
-// Refresh the "Last posted" chip beside the inventory Clear button. Called from renderTbl()
-// so it tracks every data / filter / edit / sync change.
+// Prefer actual postings in the header and show the assignment sequence until
+// the first confirmed posting. The planner always uses the assignment sequence.
 function updateLastPosted() {
   const el = document.getElementById('lastPostedTime');
   if (!el) return;
   const wrap = document.getElementById('lastPostedInd');
-  const info = latestPostedInfo();
+  const posted = latestPostingTime({postedOnly: true});
+  const info = posted || latestPostingTime();
   if (info) {
     el.textContent = info.time;
     if (wrap) {
       wrap.classList.remove('empty');
       const ctx = [info.rec.number, info.rec.client].filter(Boolean).join(' · ');
-      wrap.dataset.tooltip = ctx ? `Latest posted time — ${info.time}  (${ctx})` : `Latest posted time — ${info.time}`;
+      const label = posted ? 'Latest posted time' : 'Latest assigned time';
+      wrap.dataset.tooltip = `${label} — ${info.time}${ctx ? `  (${ctx})` : ''}`;
     }
   } else {
     el.textContent = '—';
@@ -269,7 +272,7 @@ function planPostingTimes(rows, seed) {
   const pendingIds = new Set(ordered.map(r => r.id));
 
   let cur;
-  const anchor = seed ? null : latestPostedInfo(pendingIds);
+  const anchor = seed ? null : latestPostingTime({exclude: pendingIds});
   if (seed) {
     cur = { h: seed.h, m: seed.m };                             // caller pinned the start time
   } else if (anchor) {
@@ -1146,6 +1149,7 @@ fauth.onAuthStateChanged(async user => {
       await addLog('Login', `Signed in as ${user.email}`);
     }
     await loadSelections();
+    if (currentUser === user) startClientListListener();
     if (currentRole === 'admin') loadUsers();
     startSyncListener();
     initAutoBackup();
@@ -1153,6 +1157,10 @@ fauth.onAuthStateChanged(async user => {
     setTimeout(maybePromptDeviceName, 500);   // one-time nudge to name this device
   } else {
     stopSyncListener();
+    stopClientListListener();
+    const clientDialog = document.getElementById('clientNameDialog');
+    if (clientDialog.open) clientDialog.close();
+    clientNameEditor = null;
     if (_abTimer) clearInterval(_abTimer);
     _abTimer = null; clearTimeout(_abDeferT); AB = null;
     currentUser = null; currentRole = 'viewer';
@@ -1569,7 +1577,7 @@ async function syncData() {
   // Refreshes THIS client only. Real changes already auto-broadcast to other open
   // users, so the button intentionally does NOT force everyone to full-reload — at
   // this inventory size that would cost ~8k reads per open user per click.
-  try { await Promise.all([loadInventory(), loadLogs()]); }
+  try { await Promise.all([loadInventory(), loadLogs(), loadSelections()]); }
   finally { btn.classList.remove('syncing'); }
 }
 async function loadLogs() {
@@ -4478,7 +4486,7 @@ function openPostingTimeDialog(mode) {
     // Pre-fill with the figure the run would reach on its own: the latest time left once these
     // rows are cleared, +1. After a Clear that is the real last posted value, so the usual case
     // is confirm-and-go; typing over it stays available as the escape hatch.
-    const anchor = latestPostedInfo(new Set(targets.map(r => r.id)));
+    const anchor = latestPostingTime({exclude: new Set(targets.map(r => r.id))});
     const now    = new Date();
     const dflt   = anchor ? stepMinute(anchor.h, anchor.m) : { h: now.getHours(), m: now.getMinutes() };
     document.getElementById('rtStartHour').value = pad2(dflt.h);
@@ -4600,6 +4608,10 @@ function applyRoleRestrictions() {
   const na = document.getElementById('navAdmin');
   if (nl) nl.style.display = isViewer ? 'none' : '';
   if (na) na.style.display = isAdmin  ? '' : 'none';
+  ['mNewClientBtn','beNewClientBtn'].forEach(id => {
+    const button = document.getElementById(id);
+    if (button) button.hidden = !canAddClient();
+  });
   ['btnAdd','btnUpload','btnExportWrap'].forEach(id => {
     const el = document.getElementById(id); if (el) el.style.display = isViewer ? 'none' : '';
   });
@@ -4745,6 +4757,138 @@ async function deleteUser(uid) {
 }
 
 // ── SELECTION MANAGEMENT ──────────────────────────────
+let clientListUnsubscribe = null;
+let clientNameEditor = null;
+
+function canAddClient() {
+  return !!currentUser && (currentRole === 'admin' || currentRole === 'semi-admin');
+}
+function receiveClientList(items) {
+  if (items.length === SELECTIONS.clients.length && items.every((item, i) => item === SELECTIONS.clients[i])) return;
+  SELECTIONS.clients = items;
+  populateDropdowns();
+  renderSelections('clients');
+}
+function startClientListListener() {
+  stopClientListListener();
+  clientListUnsubscribe = fdb.collection('selections').doc('clients').onSnapshot({includeMetadataChanges:true}, snapshot => {
+    if (snapshot.metadata.hasPendingWrites) return;
+    receiveClientList(snapshot.exists ? (snapshot.data().items || []) : []);
+  }, error => console.error('Client list sync:', error));
+}
+function stopClientListListener() {
+  clientListUnsubscribe?.();
+  clientListUnsubscribe = null;
+}
+
+async function saveClientOption(rawName, oldName = null) {
+  if (!canAddClient() || (oldName !== null && currentRole !== 'admin')) {
+    throw new Error('You do not have permission to make this change.');
+  }
+  const name = rawName.trim().toUpperCase();
+  if (!name) throw new Error('Enter a client name.');
+  if (name.length > 120) throw new Error('Use 120 characters or fewer.');
+
+  const ref = fdb.collection('selections').doc('clients');
+  return fdb.runTransaction(async transaction => {
+    const snapshot = await transaction.get(ref);
+    const items = snapshot.exists ? (snapshot.data().items || []) : [];
+    if (oldName !== null && !items.includes(oldName)) {
+      throw new Error('This client was already renamed or removed. Reopen the client list and try again.');
+    }
+    if (oldName === name) return {name, items, changed:false};
+    const existing = items.find(item => item !== oldName && item.trim().toUpperCase() === name);
+    if (existing) {
+      if (oldName !== null) throw new Error('A client with that name already exists.');
+      return {name:existing, items, changed:false};
+    }
+    const updated = oldName === null ? [...items, name] : items.map(item => item === oldName ? name : item);
+    transaction.set(ref, {items:updated}, {merge:true});
+    return {name, items:updated, changed:true};
+  });
+}
+
+function openNewClient(selectId, trigger) {
+  if (!canAddClient() || !['mClient','beClient'].includes(selectId)) return;
+  openClientNameDialog({selectId, trigger, oldName:null});
+}
+function openRenameClient(trigger) {
+  if (currentRole !== 'admin' || !currentUser) return;
+  openClientNameDialog({trigger, oldName:trigger.dataset.val});
+}
+function openClientNameDialog(editor) {
+  const dialog = document.getElementById('clientNameDialog');
+  if (dialog.open) return;
+  clientNameEditor = editor;
+  const renaming = editor.oldName !== null;
+  document.getElementById('clientNameTitle').textContent = renaming ? 'Rename Client' : 'New Client';
+  document.getElementById('clientNameHint').hidden = !renaming;
+  document.getElementById('clientNameInput').value = editor.oldName ?? '';
+  document.getElementById('clientNameSave').textContent = renaming ? 'Save Name' : 'Add Client';
+  setClientNameBusy(false);
+  setClientNameError('');
+  dialog.showModal();
+  document.getElementById('clientNameInput').select();
+}
+function setClientNameBusy(busy) {
+  ['clientNameSave','clientNameCancel','clientNameInput'].forEach(id => {
+    document.getElementById(id).disabled = busy;
+  });
+  document.getElementById('clientNameDialog').setAttribute('aria-busy', String(busy));
+}
+function setClientNameError(message) {
+  const error = document.getElementById('clientNameError');
+  error.hidden = !message;
+  error.textContent = message;
+  document.getElementById('clientNameInput').setAttribute('aria-invalid', String(!!message));
+}
+function closeClientNameDialog() {
+  if (document.getElementById('clientNameSave').disabled) return;
+  document.getElementById('clientNameDialog').close();
+  clientNameEditor?.trigger.focus();
+  clientNameEditor = null;
+}
+async function saveClientName() {
+  const editor = clientNameEditor;
+  const dialog = document.getElementById('clientNameDialog');
+  if (!editor || !dialog.open || document.getElementById('clientNameSave').disabled) return;
+  const input = document.getElementById('clientNameInput');
+  setClientNameError('');
+  setClientNameBusy(true);
+  let result;
+  try {
+    result = await saveClientOption(input.value, editor.oldName);
+  } catch (error) {
+    if (clientNameEditor !== editor || !dialog.open) return;
+    setClientNameBusy(false);
+    setClientNameError(error.message);
+    input.focus();
+    return;
+  }
+  if (clientNameEditor !== editor || !dialog.open) return;
+  receiveClientList(result.items);
+  if (editor.selectId) {
+    const select = document.getElementById(editor.selectId);
+    setSelectVal(select, result.name);
+    select.dispatchEvent(new Event('change', {bubbles:true}));
+  }
+  setClientNameBusy(false);
+  closeClientNameDialog();
+  if (!editor.selectId) {
+    const renameButton = [...document.querySelectorAll('#selItems-clients .sel-chip-edit')]
+      .find(button => button.dataset.val === result.name);
+    renameButton?.focus();
+  }
+  if (result.changed) {
+    showToast(editor.selectId ? `${result.name} added and selected.` : `Renamed to ${result.name}.`, 'success');
+    await addLog('Updated', editor.selectId
+      ? `Added client "${result.name}"`
+      : `Renamed client "${editor.oldName}" to "${result.name}"`);
+  } else if (editor.selectId) {
+    showToast(`${result.name} already exists and is selected.`, 'info');
+  }
+}
+
 async function loadSelections() {
   try {
     const types = ['clients','products','providers','routes'];
@@ -4753,12 +4897,18 @@ async function loadSelections() {
     populateDropdowns(); renderSelections();
   } catch(e) { console.error('loadSelections:', e); }
 }
-function renderSelections() {
-  ['clients','products','providers','routes'].forEach(type => {
+function renderSelections(onlyType) {
+  const types = onlyType ? [onlyType] : ['clients','products','providers','routes'];
+  types.forEach(type => {
     const el = document.getElementById('selItems-'+type); if (!el) return;
     const sorted = [...SELECTIONS[type]].sort();
     el.innerHTML = sorted.length
-      ? sorted.map(v => `<span class="sel-chip"><span>${esc(v)}</span><button class="sel-chip-del" data-tooltip="Remove" data-type="${esc(type)}" data-val="${esc(v)}" onclick="removeSelItemBtn(this)">✕</button></span>`).join('')
+      ? sorted.map(v => {
+        const name = esc(v);
+        const edit = type === 'clients' && currentRole === 'admin'
+          ? `<button type="button" class="sel-chip-edit" data-val="${name}" data-tooltip="Rename client" aria-label="Rename client ${name}" aria-haspopup="dialog" onclick="openRenameClient(this)">${ACTION_ICONS.edit}</button>` : '';
+        return `<span class="sel-chip"><span>${name}</span>${edit}<button type="button" class="sel-chip-del" data-tooltip="Remove" aria-label="Remove ${name}" data-type="${esc(type)}" data-val="${name}" onclick="removeSelItemBtn(this)">✕</button></span>`;
+      }).join('')
       : '<span style="font-size:12px;color:var(--t3)">No items added.</span>';
   });
 }
@@ -4779,7 +4929,9 @@ function populateDropdowns() {
   const beSelMap = [['clients','beClient'],['products','beProduct'],['providers','beProvider'],['routes','beRoute'],['clients','bePrevClient']];
   beSelMap.forEach(([type,id]) => {
     const el = document.getElementById(id); if (!el) return;
+    const val = el.value;
     el.innerHTML = `<option value="">— keep existing —</option>` + [...SELECTIONS[type]].sort().map(v => `<option value="${esc(v)}">${esc(v)}</option>`).join('');
+    el.value = SELECTIONS[type].includes(val) ? val : '';
   });
 }
 function toggleSel(type) {
@@ -4789,6 +4941,16 @@ function toggleSel(type) {
 async function addSelItem(type) {
   const inp = document.getElementById('selInput-'+type);
   const raw = inp.value.trim(); if (!raw) return;
+  if (type === 'clients') {
+    try {
+      const result = await saveClientOption(raw);
+      receiveClientList(result.items);
+      if (!result.changed) { showToast('Client already exists.', 'warning'); return; }
+      inp.value = '';
+      await addLog('Updated', `Added client "${result.name}"`);
+    } catch (error) { showToast(error.message, 'error'); }
+    return;
+  }
   const val = raw.toUpperCase();
   if (SELECTIONS[type].includes(val)) { showToast('Item already exists.','warning'); return; }
   try {
@@ -4872,6 +5034,7 @@ window.addEventListener('resize', () => {
 
 // ── KEYBOARD SHORTCUTS ────────────────────────────────
 document.addEventListener('keydown', e => {
+  if (document.getElementById('clientNameDialog').open) return;
   const typing = document.activeElement && (
     ['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName) ||
     document.activeElement.classList.contains('pselect-trigger') ||

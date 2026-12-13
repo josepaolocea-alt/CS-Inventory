@@ -12,7 +12,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=DM+Mono:ital,wght@0,300;0,400;0,500;1,300;1,400;1,500&family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="app.css?v=42">
+<link rel="stylesheet" href="app.css?v=43">
 </head>
 <body>
 
@@ -473,7 +473,13 @@
         <div class="fg"><label>Status</label>
           <select class="fc" id="mStatus"><option>Available</option><option>Reserved</option><option>Active</option><option>Inactive</option></select>
         </div>
-        <div class="fg"><label>Client</label><select class="fc" id="mClient"><option value="">— select client —</option></select></div>
+        <div class="fg">
+          <div class="client-field-heading">
+            <label for="mClient">Client</label>
+            <button type="button" class="btn btn-sm new-client-btn" id="mNewClientBtn" aria-haspopup="dialog" onclick="openNewClient('mClient', this)" hidden>+ New Client</button>
+          </div>
+          <select class="fc" id="mClient"><option value="">— select client —</option></select>
+        </div>
         <div class="fg"><label>Product</label><select class="fc" id="mProduct"><option value="">— select product —</option></select></div>
         <div class="fg"><label>Posted Status</label>
           <select class="fc" id="mPosted"><option value="No">No</option><option value="Posted">Posted</option><option value="For Posting">For Posting</option></select>
@@ -589,7 +595,13 @@
           <span class="fsect-index">01</span>
           <span><strong>Client information</strong><small>Ownership, availability, posting details, and client charges.</small></span>
         </div>
-        <div class="fg"><label>Client</label><select class="fc" id="beClient"><option value="">— keep existing —</option></select></div>
+        <div class="fg">
+          <div class="client-field-heading">
+            <label for="beClient">Client</label>
+            <button type="button" class="btn btn-sm new-client-btn" id="beNewClientBtn" aria-haspopup="dialog" onclick="openNewClient('beClient', this)" hidden>+ New Client</button>
+          </div>
+          <select class="fc" id="beClient"><option value="">— keep existing —</option></select>
+        </div>
         <div class="fg"><label>Product</label><select class="fc" id="beProduct"><option value="">— keep existing —</option></select></div>
         <div class="fg"><label>Status</label>
           <select class="fc" id="beStatus"><option value="">— keep existing —</option><option>Active</option><option>Available</option><option>Reserved</option><option>Inactive</option></select>
@@ -789,6 +801,27 @@
     </div>
   </div>
 </div>
+
+<!-- NEW / RENAME CLIENT -->
+<dialog class="mo client-name-dialog" id="clientNameDialog" aria-labelledby="clientNameTitle" oncancel="event.preventDefault();closeClientNameDialog()" onclick="if(event.target===this)closeClientNameDialog()">
+  <form onsubmit="event.preventDefault();saveClientName()">
+    <div class="mo-head">
+      <h2 class="mo-title" id="clientNameTitle">New Client</h2>
+    </div>
+    <div class="mo-body">
+      <div class="fg">
+        <label for="clientNameInput">Client name</label>
+        <input class="fc" id="clientNameInput" maxlength="120" required autocomplete="off" autofocus aria-describedby="clientNameHint clientNameError" oninput="setClientNameError('')">
+        <small id="clientNameHint" hidden>Renaming changes the dropdown option. Saved entries keep their current client names.</small>
+        <p class="client-name-error" id="clientNameError" role="alert" hidden></p>
+      </div>
+    </div>
+    <div class="mo-foot">
+      <button type="button" class="btn" id="clientNameCancel" onclick="closeClientNameDialog()">Cancel</button>
+      <button type="submit" class="btn btn-p" id="clientNameSave">Add Client</button>
+    </div>
+  </form>
+</dialog>
 
 <!-- REMOVE SELECTION ITEM CONFIRM -->
 <div class="mo-ov" id="rmSelOv" style="z-index:600">
@@ -1000,7 +1033,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.1/jspdf.plugin.autotable.min.js"></script>
 <!-- App -->
-<script src="app.js?v=60"></script>
+<script src="app.js?v=62"></script>
 
 </body>
 </html>
