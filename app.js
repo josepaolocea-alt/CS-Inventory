@@ -180,25 +180,46 @@ function stepMinute(h, m) {
   if (h > 23) { h = 0; }
   return { h, m };
 }
-// Find the most recently assigned time, optionally among confirmed postings only.
-// Assignment order handles midnight rollover. Legacy times without a timestamp
-// fall back to their HH:MM order.
-function latestPostingTime({exclude, postedOnly = false} = {}) {
+function recordPostingTime(rec) {
+  if (rec.postedHour === '' || rec.postedHour == null) return null;
+  const h = Number(rec.postedHour);
+  const m = Number(rec.postedMin || 0);
+  if (!Number.isInteger(h) || h < 0 || h > 23 || !Number.isInteger(m) || m < 0 || m > 59) return null;
+  return {h, m, time:`${pad2(h)}:${pad2(m)}`, rec};
+}
+// Assignment order keeps the automatic sequence moving after midnight. Records
+// from before assignment timestamps were introduced use HH:MM order.
+function latestPostingTime({exclude} = {}) {
   let latest = null, latestStamp = -Infinity, latestMinute = -1;
   for (const r of DB) {
     if (exclude?.has(r.id)) continue;
-    if (r.postedHour === '' || r.postedHour == null) continue;
-    if (postedOnly && canonPostedStatus(r.postedStatus) !== 'Posted') continue;
-    const h = Number(r.postedHour);
-    const m = Number(r.postedMin || 0);
-    if (!Number.isInteger(h) || h < 0 || h > 23 || !Number.isInteger(m) || m < 0 || m > 59) continue;
-    const minute = h * 60 + m;
+    const info = recordPostingTime(r);
+    if (!info) continue;
+    const minute = info.h * 60 + info.m;
     const parsedStamp = Date.parse(r.postedTimeAt || '');
     const stamp = Number.isFinite(parsedStamp) ? parsedStamp : -Infinity;
     if (stamp > latestStamp || (stamp === latestStamp && minute > latestMinute)) {
-      latest = { h, m, time: `${pad2(h)}:${pad2(m)}`, rec: r };
+      latest = info;
       latestStamp = stamp;
       latestMinute = minute;
+    }
+  }
+  return latest;
+}
+
+// Rank confirmed postings by their business date and time. The time at which
+// someone entered or edited HH:MM is deliberately separate from this readout.
+function latestConfirmedPosting() {
+  let latest = null, latestKey = '';
+  for (const r of DB) {
+    if (canonPostedStatus(r.postedStatus) !== 'Posted') continue;
+    const info = recordPostingTime(r);
+    if (!info) continue;
+    const date = sanitizeDate(r.postedDate);
+    const key = `${date || '0000-00-00'}T${info.time}`;
+    if (key > latestKey) {
+      latest = info;
+      latestKey = key;
     }
   }
   return latest;
@@ -230,7 +251,7 @@ function updateLastPosted() {
   const el = document.getElementById('lastPostedTime');
   if (!el) return;
   const wrap = document.getElementById('lastPostedInd');
-  const posted = latestPostingTime({postedOnly: true});
+  const posted = latestConfirmedPosting();
   const info = posted || latestPostingTime();
   if (info) {
     el.textContent = info.time;
@@ -2030,6 +2051,7 @@ function renderTbl() {
   if (EL.invBody)  EL.invBody.innerHTML    = fd.slice(s,e).map((r,i) => {
     const isPinned = pinnedIds.has(r.id);
     const isSelected = persistentSelIds.has(r.id);
+    const postedTime = recordPostingTime(r);
     const copyLabel = entryTypeOf(r) === 'Other' ? 'Copy description' : 'Copy number';
     const rowClasses = [isPinned?'tr-pinned':'', isSelected?'tr-selected':''].filter(Boolean).join(' ');
     return `
@@ -2040,7 +2062,7 @@ function renderTbl() {
       <td>${esc(r.product)}</td>
       <td class="num-cell"><span class="num-val">${esc(r.number)}</span><button type="button" class="num-copy" data-tooltip="${copyLabel}" aria-label="${copyLabel}" onclick="event.stopPropagation();copyNumber(this)"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button></td>
       <td><span class="badge ${bclass(r.status)}">${esc(r.status)}</span></td>
-      <td><span class="badge ${postedClass(r.postedStatus)}">${esc(canonPostedStatus(r.postedStatus) || 'No')}</span>${r.postedHour ? `<span class="posted-time">${esc(r.postedHour)}:${esc(r.postedMin || '00')}</span>` : ''}</td>
+      <td><span class="badge ${postedClass(r.postedStatus)}">${esc(canonPostedStatus(r.postedStatus) || 'No')}</span>${postedTime ? `<span class="posted-time">${postedTime.time}</span>` : ''}</td>
       <td class="remarks-cell"${r.remarks ? ` data-tooltip="${esc(r.remarks)}" data-tip-label="Remarks" data-tip-variant="note" data-tip-clip="1"` : ''}>${esc(r.remarks)}</td>
       <td onclick="event.stopPropagation()">
         <div class="act-btns inventory-actions">
@@ -4901,7 +4923,13 @@ function renderSelections(onlyType) {
   const types = onlyType ? [onlyType] : ['clients','products','providers','routes'];
   types.forEach(type => {
     const el = document.getElementById('selItems-'+type); if (!el) return;
-    const sorted = [...SELECTIONS[type]].sort();
+    const query = document.getElementById('selSearch-'+type)?.value.trim().toLowerCase() || '';
+    const items = SELECTIONS[type];
+    const sorted = items.filter(item => item.toLowerCase().includes(query)).sort();
+    const count = document.getElementById('selCount-'+type);
+    if (count) {
+      count.textContent = query ? `${sorted.length} of ${items.length} items` : '';
+    }
     el.innerHTML = sorted.length
       ? sorted.map(v => {
         const name = esc(v);
@@ -4909,8 +4937,12 @@ function renderSelections(onlyType) {
           ? `<button type="button" class="sel-chip-edit" data-val="${name}" data-tooltip="Rename client" aria-label="Rename client ${name}" aria-haspopup="dialog" onclick="openRenameClient(this)">${ACTION_ICONS.edit}</button>` : '';
         return `<span class="sel-chip"><span>${name}</span>${edit}<button type="button" class="sel-chip-del" data-tooltip="Remove" aria-label="Remove ${name}" data-type="${esc(type)}" data-val="${name}" onclick="removeSelItemBtn(this)">✕</button></span>`;
       }).join('')
-      : '<span style="font-size:12px;color:var(--t3)">No items added.</span>';
+      : `<span class="sel-empty">${query ? 'No matching items.' : 'No items added.'}</span>`;
   });
+}
+function filterSelections(type) {
+  renderSelections(type);
+  document.getElementById('selItems-'+type).scrollTop = 0;
 }
 function populateDropdowns() {
   [['clients','fClient','All Clients'],['products','fProduct','All Products'],['providers','fProvider','All Providers']].forEach(([type,id,lbl]) => {

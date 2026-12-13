@@ -12,7 +12,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=DM+Mono:ital,wght@0,300;0,400;0,500;1,300;1,400;1,500&family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="app.css?v=43">
+<link rel="stylesheet" href="app.css?v=44">
 </head>
 <body>
 
@@ -345,11 +345,15 @@
         </div>
       </div>
       <div class="sel-body" id="selBody-clients">
-        <div class="sel-add-row">
-          <input class="finp" id="selInput-clients" placeholder="Add client…" style="flex:1;text-transform:uppercase" onkeydown="if(event.key==='Enter')addSelItem('clients')">
-          <button class="btn btn-sm btn-p" onclick="addSelItem('clients')">＋</button>
+        <div class="sel-controls">
+          <input type="search" class="finp sel-search" id="selSearch-clients" placeholder="Search clients…" aria-label="Search clients" aria-controls="selItems-clients" oninput="filterSelections('clients')">
+          <div class="sel-add-row">
+            <input class="finp" id="selInput-clients" placeholder="Add client…" aria-label="Add client" onkeydown="if(event.key==='Enter')addSelItem('clients')">
+            <button type="button" class="btn btn-sm btn-p" aria-label="Add client" onclick="addSelItem('clients')">＋</button>
+          </div>
         </div>
-        <div class="sel-items" id="selItems-clients"><span style="font-size:12px;color:var(--t3)">No items.</span></div>
+        <p class="sel-result-count" id="selCount-clients" role="status"></p>
+        <div class="sel-items" id="selItems-clients" role="region" aria-label="Clients" tabindex="0"><span class="sel-empty">No items added.</span></div>
       </div>
     </div>
 
@@ -365,11 +369,15 @@
         </div>
       </div>
       <div class="sel-body" id="selBody-products">
-        <div class="sel-add-row">
-          <input class="finp" id="selInput-products" placeholder="Add product…" style="flex:1;text-transform:uppercase" onkeydown="if(event.key==='Enter')addSelItem('products')">
-          <button class="btn btn-sm btn-p" onclick="addSelItem('products')">＋</button>
+        <div class="sel-controls">
+          <input type="search" class="finp sel-search" id="selSearch-products" placeholder="Search products…" aria-label="Search products" aria-controls="selItems-products" oninput="filterSelections('products')">
+          <div class="sel-add-row">
+            <input class="finp" id="selInput-products" placeholder="Add product…" aria-label="Add product" onkeydown="if(event.key==='Enter')addSelItem('products')">
+            <button type="button" class="btn btn-sm btn-p" aria-label="Add product" onclick="addSelItem('products')">＋</button>
+          </div>
         </div>
-        <div class="sel-items" id="selItems-products"><span style="font-size:12px;color:var(--t3)">No items added.</span></div>
+        <p class="sel-result-count" id="selCount-products" role="status"></p>
+        <div class="sel-items" id="selItems-products" role="region" aria-label="Products" tabindex="0"><span class="sel-empty">No items added.</span></div>
       </div>
     </div>
 
@@ -385,11 +393,15 @@
         </div>
       </div>
       <div class="sel-body" id="selBody-providers">
-        <div class="sel-add-row">
-          <input class="finp" id="selInput-providers" placeholder="Add provider…" style="flex:1;text-transform:uppercase" onkeydown="if(event.key==='Enter')addSelItem('providers')">
-          <button class="btn btn-sm btn-p" onclick="addSelItem('providers')">＋</button>
+        <div class="sel-controls">
+          <input type="search" class="finp sel-search" id="selSearch-providers" placeholder="Search providers…" aria-label="Search providers" aria-controls="selItems-providers" oninput="filterSelections('providers')">
+          <div class="sel-add-row">
+            <input class="finp" id="selInput-providers" placeholder="Add provider…" aria-label="Add provider" onkeydown="if(event.key==='Enter')addSelItem('providers')">
+            <button type="button" class="btn btn-sm btn-p" aria-label="Add provider" onclick="addSelItem('providers')">＋</button>
+          </div>
         </div>
-        <div class="sel-items" id="selItems-providers"><span style="font-size:12px;color:var(--t3)">No items added.</span></div>
+        <p class="sel-result-count" id="selCount-providers" role="status"></p>
+        <div class="sel-items" id="selItems-providers" role="region" aria-label="Providers" tabindex="0"><span class="sel-empty">No items added.</span></div>
       </div>
     </div>
 
@@ -405,11 +417,15 @@
         </div>
       </div>
       <div class="sel-body" id="selBody-routes">
-        <div class="sel-add-row">
-          <input class="finp" id="selInput-routes" placeholder="Add name…" style="flex:1;text-transform:uppercase" onkeydown="if(event.key==='Enter')addSelItem('routes')">
-          <button class="btn btn-sm btn-p" onclick="addSelItem('routes')">＋</button>
+        <div class="sel-controls">
+          <input type="search" class="finp sel-search" id="selSearch-routes" placeholder="Search requesters…" aria-label="Search requesters" aria-controls="selItems-routes" oninput="filterSelections('routes')">
+          <div class="sel-add-row">
+            <input class="finp" id="selInput-routes" placeholder="Add name…" aria-label="Add name" onkeydown="if(event.key==='Enter')addSelItem('routes')">
+            <button type="button" class="btn btn-sm btn-p" aria-label="Add name" onclick="addSelItem('routes')">＋</button>
+          </div>
         </div>
-        <div class="sel-items" id="selItems-routes"><span style="font-size:12px;color:var(--t3)">No items added.</span></div>
+        <p class="sel-result-count" id="selCount-routes" role="status"></p>
+        <div class="sel-items" id="selItems-routes" role="region" aria-label="Route requesters" tabindex="0"><span class="sel-empty">No items added.</span></div>
       </div>
     </div>
   </div>
@@ -1033,7 +1049,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.1/jspdf.plugin.autotable.min.js"></script>
 <!-- App -->
-<script src="app.js?v=62"></script>
+<script src="app.js?v=63"></script>
 
 </body>
 </html>

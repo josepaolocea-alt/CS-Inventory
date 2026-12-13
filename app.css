@@ -15,9 +15,8 @@
   --nav: #0f172a; --nav-t: #7b8ea4; --nav-h: #1e293b;
   --sh: 0 1px 3px rgba(0,0,0,.3); --sh2: 0 4px 12px rgba(0,0,0,.4);
 }
-*{box-sizing:border-box;margin:0;padding:0;scrollbar-width:none;-ms-overflow-style:none}
+*{box-sizing:border-box;margin:0;padding:0}
 body{font-family:'DM Sans',system-ui,sans-serif;background:var(--bg2);color:var(--t1);font-size:13.5px;line-height:1.5}
-*::-webkit-scrollbar{display:none;width:0;height:0}
 @keyframes fade-up{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}
 @keyframes soft-pop{0%{opacity:0;transform:translateY(8px) scale(.985)}100%{opacity:1;transform:translateY(0) scale(1)}}
 @keyframes fade-in{from{opacity:0}to{opacity:1}}
@@ -439,11 +438,7 @@ select option{background:var(--bg);color:var(--t1)}
 .pselect-search:focus{border-color:var(--accent);background:var(--bg);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 14%,transparent)}
 .pselect-search::placeholder{color:var(--t3)}
 .pselect-search::-webkit-search-cancel-button{display:none}
-.pselect-list{max-height:256px;overflow-y:auto;overflow-x:hidden;padding-right:2px;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--t3) 58%,transparent) transparent}
-.pselect-list::-webkit-scrollbar{display:block;width:7px;height:0}
-.pselect-list::-webkit-scrollbar-track{background:transparent;margin:4px 0}
-.pselect-list::-webkit-scrollbar-thumb{background:color-mix(in srgb,var(--t3) 52%,transparent);border:2px solid transparent;border-radius:99px;background-clip:padding-box}
-.pselect-list::-webkit-scrollbar-thumb:hover{background:color-mix(in srgb,var(--accent) 72%,var(--t3));border:1px solid transparent;background-clip:padding-box}
+.pselect-list{max-height:256px;overflow-y:auto;overflow-x:hidden;padding-right:2px;overscroll-behavior:contain}
 .pselect-option{position:relative;width:100%;min-height:34px;padding:7px 31px 7px 9px;display:flex;align-items:center;border:0;border-radius:7px;background:transparent;color:var(--t1);font:inherit;font-size:12px;line-height:1.35;text-align:left;cursor:pointer;outline:none;transition:background-color .12s ease,color .12s ease,padding-left .12s ease}
 .pselect-option:hover:not(:disabled),.pselect-option:focus-visible{background:var(--bg3);padding-left:11px}
 .pselect-option.is-selected{background:var(--accent-bg);color:var(--accent);font-weight:600}
@@ -456,9 +451,6 @@ select option{background:var(--bg);color:var(--t1)}
 .pselect-empty{padding:20px 10px;text-align:center;color:var(--t3);font-size:11.5px}
 [data-dark] .pselect-trigger{background:linear-gradient(180deg,color-mix(in srgb,var(--bg) 92%,white),var(--bg));box-shadow:inset 0 1px 0 rgba(255,255,255,.025)}
 [data-dark] .pselect-menu{border-color:color-mix(in srgb,var(--border) 78%,var(--accent));box-shadow:0 22px 55px rgba(0,0,0,.42),0 5px 16px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.045)}
-[data-dark] .pselect-list{scrollbar-color:color-mix(in srgb,var(--accent) 42%,var(--t3)) transparent}
-[data-dark] .pselect-list::-webkit-scrollbar-thumb{background:color-mix(in srgb,var(--accent) 34%,var(--t3));border:2px solid transparent;background-clip:padding-box}
-[data-dark] .pselect-list::-webkit-scrollbar-thumb:hover{background:color-mix(in srgb,var(--accent) 78%,white 8%);border:1px solid transparent;background-clip:padding-box}
 
 /* PREMIUM DATE PICKER */
 .pdate{position:relative;display:inline-flex;vertical-align:middle;min-width:0}
@@ -978,11 +970,6 @@ tbody tr:hover td{background:color-mix(in srgb,var(--accent-bg) 72%,var(--bg))}
 .auth-box .btn-p{height:43px!important;border-radius:11px!important;color:#18110e}
 .auth-err{color:#f08272}
 
-/* Restore discreet scroll affordances inside actual scroll regions. */
-.tbl-scroll,.sp,.mo,.pselect-list,.pdate-menu{scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--accent) 48%,var(--border)) transparent}
-.tbl-scroll::-webkit-scrollbar,.sp::-webkit-scrollbar,.mo::-webkit-scrollbar,.pselect-list::-webkit-scrollbar,.pdate-menu::-webkit-scrollbar{display:block;width:7px;height:7px}
-.tbl-scroll::-webkit-scrollbar-thumb,.sp::-webkit-scrollbar-thumb,.mo::-webkit-scrollbar-thumb,.pselect-list::-webkit-scrollbar-thumb,.pdate-menu::-webkit-scrollbar-thumb{border:2px solid transparent;border-radius:20px;background:color-mix(in srgb,var(--accent) 48%,var(--border));background-clip:padding-box}
-
 @media(max-width:900px){
   .nav,.main{width:calc(100% - 20px)}
   .nav{margin-top:10px;top:8px}
@@ -1428,6 +1415,8 @@ input[type=checkbox]:checked{border-color:var(--flat-line);background:var(--flat
   --theme-line:#171713;
   --theme-tooltip:#1a1a17;
   --theme-tooltip-border:#515149;
+  --scroll-thumb:#65635c;
+  --scroll-track:#e7e1d5;
 }
 [data-dark]{
   --theme-canvas:#3a3935;
@@ -1439,6 +1428,8 @@ input[type=checkbox]:checked{border-color:var(--flat-line);background:var(--flat
   --theme-line:#373731;
   --theme-tooltip:#1a1a17;
   --theme-tooltip-border:#515149;
+  --scroll-thumb:#aaa79e;
+  --scroll-track:#22221d;
 }
 
 body{background:var(--theme-canvas)}
@@ -1655,15 +1646,21 @@ body,button,input,select,textarea{font-family:var(--sans)}
   }
 }
 
-/* Scroll affordances remain functional without visible browser chrome. */
-*{
-  scrollbar-width:none!important;
-  -ms-overflow-style:none!important;
+/* Style scrollbars wherever content overflows, including the page itself. */
+:root{scrollbar-color:var(--scroll-thumb) var(--scroll-track)}
+@supports selector(::-webkit-scrollbar){
+  /* Explicit track dimensions keep Chromium scrollbars visible on overflow. */
+  *{scrollbar-color:auto}
+  *::-webkit-scrollbar{width:11px;height:11px}
+  *::-webkit-scrollbar-track,*::-webkit-scrollbar-corner{background:var(--scroll-track)}
+  *::-webkit-scrollbar-thumb{
+    border:2px solid var(--scroll-track);
+    border-radius:8px;
+    background:var(--scroll-thumb);
+  }
 }
-*::-webkit-scrollbar{
-  display:none!important;
-  width:0!important;
-  height:0!important;
+@media(forced-colors:active){
+  :root,[data-dark]{--scroll-thumb:ButtonText;--scroll-track:Canvas}
 }
 
 @media(max-width:600px){
@@ -1835,6 +1832,31 @@ html:not([data-dark]) .btn-d{
 
 /* Clearer, labeled selection-management actions replace ambiguous glyphs. */
 .sel-head-right{gap:5px}
+.sel-controls{
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));
+  gap:8px 12px;
+}
+.sel-controls .sel-add-row{min-width:0;margin:0}
+.sel-controls .sel-add-row input{flex:1;min-width:0;text-transform:uppercase}
+.sel-controls .sel-search{width:100%;min-width:0}
+.sel-controls .sel-search:focus-visible,.sel-items:focus-visible{
+  outline:2px solid var(--theme-text);
+  outline-offset:2px;
+}
+.sel-result-count,.sel-empty{color:var(--theme-muted);font-size:11.5px}
+.sel-result-count{margin-top:7px}
+.sel-result-count:empty{display:none}
+.sel-items{
+  max-height:min(18rem,50vh);
+  overflow:auto;
+  align-content:flex-start;
+  margin-top:7px;
+  padding:3px;
+}
+.sel-items .sel-chip{max-width:100%}
+.sel-items .sel-chip > span{min-width:0;overflow-wrap:anywhere}
+.sel-items .sel-chip button{flex-shrink:0}
 .sel-action{
   min-width:0;
   height:27px;
