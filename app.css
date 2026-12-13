@@ -1972,7 +1972,7 @@ html[data-dark]{color-scheme:dark}
   background:color-mix(in srgb,var(--accent) 22%,var(--theme-surface));
 }
 
-/* Add/Edit Number: a compact record workspace instead of one long form. */
+/* Add/Edit Entry: a compact record workspace instead of one long form. */
 #moOv,#beOv{padding:18px}
 :is(#moOv,#beOv) .record-editor{
   width:min(980px,calc(100vw - 36px));
@@ -2031,6 +2031,13 @@ html[data-dark]{color-scheme:dark}
 :is(#moOv,#beOv) :is(#moForm,#beForm) > .fg{min-width:0}
 :is(#moOv,#beOv) :is(#moForm,#beForm) > .field-span-2{grid-column:span 2}
 :is(#moOv,#beOv) :is(#moForm,#beForm) > .full{grid-column:1/-1}
+.entry-identity{
+  display:grid;
+  grid-template-columns:minmax(9rem,1fr) minmax(0,2fr);
+  gap:12px 14px;
+}
+.entry-identity > .fg{min-width:0}
+.entry-required{color:var(--err)}
 :is(#moOv,#beOv) :is(#moForm,#beForm) .fsect{
   display:grid;
   grid-template-columns:34px minmax(0,1fr);
@@ -2094,6 +2101,9 @@ html[data-dark]{color-scheme:dark}
   font-size:14px;
   font-variant-numeric:tabular-nums;
 }
+#moOv #moForm .field-primary .fc.is-description{font-family:inherit}
+#moOv #moForm .entry-identity .fc::placeholder{color:var(--theme-muted);opacity:1}
+#moOv #moForm .entry-identity .fc[aria-invalid="true"]{border-color:var(--err)}
 .posted-time-fields{
   display:grid;
   grid-template-columns:minmax(0,2fr) minmax(72px,.6fr) minmax(72px,.6fr);
@@ -2150,6 +2160,9 @@ html[data-dark]{color-scheme:dark}
   .record-editor-footnote{display:none}
   .record-editor-actions{width:100%}
   .record-editor-actions .btn{flex:1 1 auto;justify-content:center}
+}
+@media(max-width:420px){
+  .entry-identity{grid-template-columns:minmax(0,1fr)}
 }
 
 /* Entry View: a structured inspection sheet with persistent actions. */

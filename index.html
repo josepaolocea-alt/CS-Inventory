@@ -12,7 +12,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=DM+Mono:ital,wght@0,300;0,400;0,500;1,300;1,400;1,500&family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="app.css?v=41">
+<link rel="stylesheet" href="app.css?v=42">
 </head>
 <body>
 
@@ -103,7 +103,7 @@
 <div class="page" id="page-inventory">
   <div class="ph inventory-ph">
     <div><h1>Inventory</h1><p>Manage your number inventory</p></div>
-    <span class="last-posted empty" id="lastPostedInd" data-tooltip="Highest posted time set on any number">
+    <span class="last-posted empty" id="lastPostedInd" data-tooltip="No posted times set yet">
       <span class="lp-label">Last posted</span>
       <span class="lp-time" id="lastPostedTime">—</span>
     </span>
@@ -143,7 +143,7 @@
       </div>
     </div>
     <div class="tb-actions" aria-label="Inventory actions">
-      <button class="btn btn-p" id="btnAdd" onclick="openAdd()">+ Add Number</button>
+      <button class="btn btn-p" id="btnAdd" onclick="openAdd()">+ Add Entry</button>
       <span class="tb-actions-divider" aria-hidden="true"></span>
       <button class="btn tb-action-btn" id="btnUpload" data-tooltip="Import records from CSV" aria-label="Import CSV" onclick="document.getElementById('csvIn').click()"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 13V3m0 0L6.5 6.5M10 3l3.5 3.5"/><path d="M4 11v4a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2v-4"/></svg><span>Import</span></button>
       <input type="file" id="csvIn" accept=".csv" style="display:none" onchange="handleCSV(event)">
@@ -181,7 +181,7 @@
             <th style="width:42px">#</th>
             <th class="sort" tabindex="0" aria-sort="none" onclick="sortBy('client')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();sortBy('client')}">Client</th>
             <th class="sort" tabindex="0" aria-sort="none" onclick="sortBy('product')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();sortBy('product')}">Product</th>
-            <th class="sort" tabindex="0" aria-sort="none" onclick="sortBy('number')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();sortBy('number')}">Number</th>
+            <th class="sort" tabindex="0" aria-sort="none" onclick="sortBy('number')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();sortBy('number')}">Number / Description</th>
             <th class="sort" tabindex="0" aria-sort="none" onclick="sortBy('status')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();sortBy('status')}">Status</th>
             <th class="sort" tabindex="0" aria-sort="none" onclick="sortBy('postedStatus')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();sortBy('postedStatus')}">Posted Status</th>
             <th class="sort" tabindex="0" aria-sort="none" onclick="sortBy('remarks')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();sortBy('remarks')}">Remarks</th>
@@ -442,10 +442,10 @@
     <div class="mo-head">
       <div class="record-editor-heading">
         <span class="record-editor-kicker">Inventory record</span>
-        <span class="mo-title" id="moTitle">Add Number</span>
+        <span class="mo-title" id="moTitle">Add Entry</span>
         <span class="record-editor-subtitle">Update ownership, posting, provider, and routing details.</span>
       </div>
-      <button type="button" class="act-btn" aria-label="Close number editor" onclick="closeMo()">✕</button>
+      <button type="button" class="act-btn" aria-label="Close entry editor" onclick="closeMo()">✕</button>
     </div>
     <div class="mo-body">
       <div class="record-editor-note">
@@ -457,7 +457,19 @@
           <span class="fsect-index">01</span>
           <span><strong>Client information</strong><small>Ownership, availability, posting details, and client charges.</small></span>
         </div>
-        <div class="fg field-span-2 field-primary"><label>Number <span style="color:var(--err)">*</span></label><input class="fc" id="mNumber" placeholder="+1 555 000 0000"></div>
+        <div class="full entry-identity">
+          <div class="fg">
+            <label for="mEntryType">Entry Type</label>
+            <select class="fc" id="mEntryType" onchange="updateEntryTypeField()">
+              <option value="Number">Number</option>
+              <option value="Other">Other</option>
+            </select>
+          </div>
+          <div class="fg field-primary">
+            <label for="mNumber"><span id="mNumberLabel">Number</span> <span class="entry-required" aria-hidden="true">*</span></label>
+            <input class="fc" id="mNumber" placeholder="+1 555 000 0000 or NA" aria-required="true" autocomplete="off">
+          </div>
+        </div>
         <div class="fg"><label>Status</label>
           <select class="fc" id="mStatus"><option>Available</option><option>Reserved</option><option>Active</option><option>Inactive</option></select>
         </div>
@@ -466,7 +478,7 @@
         <div class="fg"><label>Posted Status</label>
           <select class="fc" id="mPosted"><option value="No">No</option><option value="Posted">Posted</option><option value="For Posting">For Posting</option></select>
         </div>
-        <div class="fg full"><label>Remarks</label><input class="fc" id="mRemarks" placeholder="Add a note about this number…"></div>
+        <div class="fg field-span-2"><label>Remarks</label><input class="fc" id="mRemarks" placeholder="Add a note about this entry…"></div>
         <div class="fg full">
           <label>Posted Date &amp; Time <span style="color:var(--t3);font-weight:400;font-size:11px">(optional · time is auto-generated in sequence when saved as “For Posting”)</span></label>
           <div class="posted-time-fields">
@@ -550,7 +562,7 @@
         <button type="button" class="btn" onclick="closeMo()">Cancel</button>
         <button type="button" class="btn btn-d" id="mDeactBtn" style="display:none" onclick="toggleDeactivate('single')">Deactivate</button>
         <button type="button" class="btn pin-modal-btn" id="mPinBtn" style="display:none" onclick="togglePinModal()">Pin</button>
-        <button type="button" class="btn btn-p record-editor-save" onclick="saveRec()">Save number</button>
+        <button type="button" class="btn btn-p record-editor-save" onclick="saveRec()">Save entry</button>
       </div>
     </div>
   </div>
@@ -988,7 +1000,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.1/jspdf.plugin.autotable.min.js"></script>
 <!-- App -->
-<script src="app.js?v=58"></script>
+<script src="app.js?v=60"></script>
 
 </body>
 </html>

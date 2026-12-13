@@ -14,8 +14,9 @@ const fauth = firebase.auth();
 // ── CONSTANTS ─────────────────────────────────────────
 const STATUSES    = ['Active','Available','Reserved','Inactive'];
 const ACT_LABELS  = {Added:'b-active',Updated:'b-reserved',Deleted:'b-inactive','CSV Upload':'b-available',Exported:'b-available',Login:'b-available',Refresh:'b-neutral',Backup:'b-active'};
-const CSV_HEADERS = ['Client','Product','Number','Status','Remarks','Posted Status','Posted Date','Posted Time','Client OSF','Client MRC','Client OTRF','Client Channel Fee','Client CPM','Effective Date','Activated Date','Provider','Arrival Date','Provider Activation Date','Provider OSF','Provider MRC','Provider OTRF','Provider CPM','Type / Session','Route Request by','Deactivation Date','Previous Client'];
-const CSV_FIELD_MAP = {'Client':'client','Product':'product','Number':'number','Status':'status','Remarks':'remarks','Posted Status':'postedStatus','Posted Date':'postedDate','Client OSF':'clientOSF','Client MRC':'clientMRC','Client OTRF':'clientOTRF','Client Channel Fee':'clientCF','Client CPM':'clientCPM','Effective Date':'effDate','Activated Date':'actDate','Provider':'provider','Arrival Date':'arrDate','Provider Activation Date':'provActDate','Provider OSF':'provOSF','Provider MRC':'provMRC','Provider OTRF':'provOTRF','Provider CPM':'provCPM','Type / Session':'typeSession','Route Request by':'route','Deactivation Date':'deactDate','Previous Client':'prevClient'};
+const INVENTORY_SHEET_HEADERS = ['Client','Product','Number','Status','Remarks','Posted Status','Posted Date','Posted Time','Client OSF','Client MRC','Client OTRF','Client Channel Fee','Client CPM','Effective Date','Activated Date','Provider','Arrival Date','Provider Activation Date','Provider OSF','Provider MRC','Provider OTRF','Provider CPM','Type / Session','Route Request by','Deactivation Date','Previous Client'];
+const CSV_HEADERS = [...INVENTORY_SHEET_HEADERS, 'Entry Type'];
+const CSV_FIELD_MAP = {'Client':'client','Product':'product','Number':'number','Entry Type':'entryType','Status':'status','Remarks':'remarks','Posted Status':'postedStatus','Posted Date':'postedDate','Client OSF':'clientOSF','Client MRC':'clientMRC','Client OTRF':'clientOTRF','Client Channel Fee':'clientCF','Client CPM':'clientCPM','Effective Date':'effDate','Activated Date':'actDate','Provider':'provider','Arrival Date':'arrDate','Provider Activation Date':'provActDate','Provider OSF':'provOSF','Provider MRC':'provMRC','Provider OTRF':'provOTRF','Provider CPM':'provCPM','Type / Session':'typeSession','Route Request by':'route','Deactivation Date':'deactDate','Previous Client':'prevClient'};
 const FIELD_LABELS = {client:'Client',product:'Product',number:'Number',status:'Status',remarks:'Remarks',postedStatus:'Posted Status',postedDate:'Posted Date',postedHour:'Posted Hour',postedMin:'Posted Minute',clientOSF:'Client OSF',clientMRC:'Client MRC',clientOTRF:'Client OTRF',clientCF:'Client Channel Fee',clientCPM:'Client CPM',effDate:'Effective Date',actDate:'Activated Date',provider:'Provider',arrDate:'Arrival Date',provActDate:'Provider Activation Date',provOSF:'Provider OSF',provMRC:'Provider MRC',provOTRF:'Provider OTRF',provCPM:'Provider CPM',typeSession:'Type / Session',route:'Route Request by',deactDate:'Deactivation Date',prevClient:'Previous Client'};
 const DATE_FIELDS = new Set(['mPostedDate','mEffDate','mActDate','mArrDate','mProvActDate','mDeactDate']);
 const VALID_STATUSES = new Set(['Active','Available','Reserved','Inactive','']);
@@ -147,6 +148,12 @@ function normalizePhone(n) {
   if (digits.startsWith('2') && digits.length === 9) digits = digits.slice(1);
   return digits;
 }
+function entryTypeOf(record) {
+  return String(record?.entryType ?? '').trim().toLowerCase() === 'other' ? 'Other' : 'Number';
+}
+function isNAEntry(record) {
+  return entryTypeOf(record) === 'Other' || String(record?.number ?? '').trim().toUpperCase() === 'NA';
+}
 function bclass(s) { return {Active:'b-active',Available:'b-available',Reserved:'b-reserved',Inactive:'b-inactive'}[s]||''; }
 // Canonicalize Posted Status to the current labels, migrating legacy values on the fly:
 //   "Yes" → "Posted", "Not Yet" → "For Posting". Blank/unknown values pass through unchanged.
@@ -173,30 +180,48 @@ function stepMinute(h, m) {
   if (h > 23) { h = 0; }
   return { h, m };
 }
-// The number with the highest posted time-of-day — across ALL entries that have a posted time
-// set, regardless of Posted Status ("Posted" / "For Posting" / "No") — for the at-a-glance
-// readout above the table. Returns { time:'HH:MM', rec } (raw stored time, so it matches the
-// table exactly) or null when no entry has a posted time yet.
-// `exclude` (a Set of ids, optional) leaves rows out of the reckoning — used when working out
-// what the latest time will be once a batch of rows has had its times cleared.
+// The badge and the next assignment both follow the most recently set time. An earlier
+// cycle's 23:59 must not outrank a newer 00:00. Legacy rows without a timestamp still
+// use the highest HH:MM as the starting point until a new time is set.
 function latestPostedInfo(exclude) {
-  let best = -1, bestRec = null;
+  let latest = null, latestStamp = -Infinity, latestMinute = -1;
   for (const r of DB) {
-    if (exclude && exclude.has(r.id)) continue;
+    if (exclude?.has(r.id)) continue;
     if (r.postedHour === '' || r.postedHour == null) continue;
-    const mins = (parseInt(r.postedHour, 10) || 0) * 60 + (parseInt(r.postedMin || '0', 10) || 0);
-    if (mins > best) { best = mins; bestRec = r; }
+    const h = Number(r.postedHour);
+    const m = Number(r.postedMin || 0);
+    if (!Number.isInteger(h) || h < 0 || h > 23 || !Number.isInteger(m) || m < 0 || m > 59) continue;
+    const minute = h * 60 + m;
+    const parsedStamp = Date.parse(r.postedTimeAt || '');
+    const stamp = Number.isFinite(parsedStamp) ? parsedStamp : -Infinity;
+    if (stamp > latestStamp || (stamp === latestStamp && minute > latestMinute)) {
+      latest = { h, m, time: `${pad2(h)}:${pad2(m)}`, rec: r };
+      latestStamp = stamp;
+      latestMinute = minute;
+    }
   }
-  if (!bestRec) return null;
-  return { time: `${bestRec.postedHour}:${bestRec.postedMin || '00'}`, rec: bestRec };
+  return latest;
 }
-// That same latest time as {h,m} (or null if nothing carries one) — the point a newly stamped
-// "For Posting" entry continues from, +1 minute. Deliberately the exact figure the "Last
-// posted" chip shows, so the header always reads as what the next entry will count up from.
-function latestPostedAnchor(exclude) {
-  const info = latestPostedInfo(exclude);
-  if (!info) return null;
-  return { h: parseInt(info.rec.postedHour, 10) || 0, m: parseInt(info.rec.postedMin || '0', 10) || 0 };
+
+// Keep assignments ordered even when a new save follows a batch within milliseconds.
+function nextPostingStampMs() {
+  let newest = Date.now() - 1;
+  for (const r of DB) {
+    const stamp = Date.parse(r.postedTimeAt || '');
+    if (stamp > newest) newest = stamp;
+  }
+  return newest + 1;
+}
+
+// Manual time edits also move the sequence. Other field edits keep its position.
+function stampEditedPostingTime(previous, changes, stamp) {
+  if (!('postedHour' in changes || 'postedMin' in changes)) return;
+  const oldHour = previous?.postedHour ?? '';
+  const oldMinute = previous?.postedMin || '00';
+  const hour = changes.postedHour ?? oldHour;
+  const minute = (changes.postedMin ?? oldMinute) || '00';
+  if (String(hour) === String(oldHour) && String(minute) === String(oldMinute)) return;
+  changes.postedTimeAt = hour === '' ? '' : (stamp ?? new Date(nextPostingStampMs()).toISOString());
 }
 // Refresh the "Last posted" chip beside the inventory Clear button. Called from renderTbl()
 // so it tracks every data / filter / edit / sync change.
@@ -220,7 +245,7 @@ function updateLastPosted() {
 // Stamp a posting time on each "For Posting" entry that doesn't have one yet. A time already
 // on a record is never rewritten — not by a later save, an import or a bulk edit — so the run
 // only ever grows forward and nothing already on the board shifts under the user. Each new
-// entry continues from the latest HH:MM anywhere in the inventory, +1 minute (wrapping
+// entry continues from the most recently assigned time, +1 minute (wrapping
 // 23:59 → 00:00): with 23:10 the latest, the next entry lands on 23:11, the one after 23:12.
 // When no entry carries a time at all the run seeds at the current clock time. Where several
 // are stamped at once (a CSV upload, a bulk edit) the bottom row of the table is the earliest
@@ -240,13 +265,11 @@ function updateLastPosted() {
 // `rows` is the pending set in display order (top→bottom); returns a Map of id → 'HH:MM'.
 function planPostingTimes(rows, seed) {
   const ordered = [...rows].reverse();                          // bottom row is the earliest
-  // Whatever the pending rows hold now is about to be released, so they count for neither the
-  // anchor nor the taken-minutes set. That is what lets the preview run before the clear is
-  // written and still land on the same answer the save path reaches after it.
+  // Exclude the pending rows so a Reset preview uses the same anchor as the save.
   const pendingIds = new Set(ordered.map(r => r.id));
 
   let cur;
-  const anchor = seed ? null : latestPostedAnchor(pendingIds);
+  const anchor = seed ? null : latestPostedInfo(pendingIds);
   if (seed) {
     cur = { h: seed.h, m: seed.m };                             // caller pinned the start time
   } else if (anchor) {
@@ -256,22 +279,11 @@ function planPostingTimes(rows, seed) {
     cur = { h: n.getHours(), m: n.getMinutes() };               // seed at the current clock time
   }
 
-  // Minutes already spoken for, so a stamp never lands on a time another entry is showing.
-  // Mostly matters just after midnight: the anchor is the highest time of day, so it stays on
-  // 23:59 and every following entry would otherwise be handed 00:00 again.
-  const taken = new Set();
-  for (const r of DB) {
-    if (pendingIds.has(r.id) || r.postedHour === '' || r.postedHour == null) continue;
-    taken.add(`${pad2(r.postedHour)}:${pad2(r.postedMin || '0')}`);
-  }
-
+  // Earlier cycles may contain the same HH:MM values. Keep counting through the full range.
   const plan = new Map();
-  for (let i = 0; i < ordered.length; i++) {
-    if (i > 0) cur = stepMinute(cur.h, cur.m);
-    for (let guard = 0; guard < 1440 && taken.has(`${pad2(cur.h)}:${pad2(cur.m)}`); guard++) cur = stepMinute(cur.h, cur.m);
-    const key = `${pad2(cur.h)}:${pad2(cur.m)}`;
-    taken.add(key);
-    plan.set(ordered[i].id, key);
+  for (const row of ordered) {
+    plan.set(row.id, `${pad2(cur.h)}:${pad2(cur.m)}`);
+    cur = stepMinute(cur.h, cur.m);
   }
   return plan;
 }
@@ -284,7 +296,7 @@ async function assignPostingTimes(seed) {
 
   const plan    = planPostingTimes(pendingTop, seed);
   const pending = [...pendingTop].reverse();                    // stamp bottom-first, as planned
-  const base = Date.now();
+  const base = nextPostingStampMs();
   pending.forEach((r, i) => {
     const [hh, mm] = plan.get(r.id).split(':');
     r.postedHour = hh;
@@ -1874,14 +1886,14 @@ function wildcardToRegex(s) {
   const anchored = (s[0]!=='*' ? '^' : '') + esc2 + (s[s.length-1]!=='*' ? '$' : '');
   return new RegExp(anchored, 'i');
 }
-function getPhoneNorms(numberField) {
-  if (!numberField || String(numberField).trim().toUpperCase() === 'NA') return [];
-  return String(numberField).split('/').map(p => normalizePhone(p.trim())).filter(Boolean);
+function getPhoneNorms(record) {
+  if (!record.number || isNAEntry(record)) return [];
+  return String(record.number).split('/').map(p => normalizePhone(p.trim())).filter(Boolean);
 }
 function getDupeSet() {
   const counts = {};
   DB.forEach(r => {
-    getPhoneNorms(r.number).forEach(key => {
+    getPhoneNorms(r).forEach(key => {
       counts[key] = (counts[key] || 0) + 1;
     });
   });
@@ -1914,7 +1926,7 @@ function applyF() {
     if (df && (!r.actDate || r.actDate < df)) return false;
     if (dt && (!r.actDate || r.actDate > dt)) return false;
     if (dupeSet) {
-      const norms = getPhoneNorms(r.number);
+      const norms = getPhoneNorms(r);
       if (!norms.length || !norms.some(k => dupeSet.has(k))) return false;
     }
     return true;
@@ -1992,9 +2004,9 @@ function invEmptyState() {
     </td></tr>`;
   return `<tr class="tbl-empty"><td colspan="9">
       <div class="te-icon">📋</div>
-      <div class="te-title">No numbers yet</div>
-      <div class="te-sub">${currentRole==='viewer' ? 'Nothing has been added to the inventory yet.' : 'Add a number or upload a CSV to get started.'}</div>
-      ${currentRole==='viewer' ? '' : '<button class="btn btn-sm btn-p" onclick="openAdd()">+ Add Number</button>'}
+      <div class="te-title">No entries yet</div>
+      <div class="te-sub">${currentRole==='viewer' ? 'Nothing has been added to the inventory yet.' : 'Add an entry or upload a CSV to get started.'}</div>
+      ${currentRole==='viewer' ? '' : '<button class="btn btn-sm btn-p" onclick="openAdd()">+ Add Entry</button>'}
     </td></tr>`;
 }
 function renderTbl() {
@@ -2010,6 +2022,7 @@ function renderTbl() {
   if (EL.invBody)  EL.invBody.innerHTML    = fd.slice(s,e).map((r,i) => {
     const isPinned = pinnedIds.has(r.id);
     const isSelected = persistentSelIds.has(r.id);
+    const copyLabel = entryTypeOf(r) === 'Other' ? 'Copy description' : 'Copy number';
     const rowClasses = [isPinned?'tr-pinned':'', isSelected?'tr-selected':''].filter(Boolean).join(' ');
     return `
     <tr style="--row-i:${i}" class="${rowClasses}" aria-selected="${isSelected?'true':'false'}" onclick="rowClick(event,'${esc(r.id)}')">
@@ -2017,7 +2030,7 @@ function renderTbl() {
       <td class="row-num">${isPinned?`<span class="pin-ind" data-tooltip="Pinned" aria-label="Pinned">${ACTION_ICONS.pin}</span>`:s+i+1}</td>
       <td>${esc(r.client)}</td>
       <td>${esc(r.product)}</td>
-      <td class="num-cell"><span class="num-val">${esc(r.number)}</span><button type="button" class="num-copy" data-tooltip="Copy number" aria-label="Copy number" onclick="event.stopPropagation();copyNumber(this)"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button></td>
+      <td class="num-cell"><span class="num-val">${esc(r.number)}</span><button type="button" class="num-copy" data-tooltip="${copyLabel}" aria-label="${copyLabel}" onclick="event.stopPropagation();copyNumber(this)"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button></td>
       <td><span class="badge ${bclass(r.status)}">${esc(r.status)}</span></td>
       <td><span class="badge ${postedClass(r.postedStatus)}">${esc(canonPostedStatus(r.postedStatus) || 'No')}</span>${r.postedHour ? `<span class="posted-time">${esc(r.postedHour)}:${esc(r.postedMin || '00')}</span>` : ''}</td>
       <td class="remarks-cell"${r.remarks ? ` data-tooltip="${esc(r.remarks)}" data-tip-label="Remarks" data-tip-variant="note" data-tip-clip="1"` : ''}>${esc(r.remarks)}</td>
@@ -2032,12 +2045,12 @@ function renderTbl() {
   updateSelBar();
   updateLastPosted();
 }
-// Copy a single phone number from its table cell to the clipboard.
+// Copy the number or description shown in the table cell.
 function copyNumber(btn) {
   const cell = btn.closest('.num-cell');
   const val = cell ? (cell.querySelector('.num-val')?.textContent || '').trim() : '';
-  if (!val) { showToast('No number to copy.', 'warning'); return; }
-  const done = () => showToast('Number copied to clipboard.', 'success');
+  if (!val) { showToast('Nothing to copy.', 'warning'); return; }
+  const done = () => showToast('Copied to clipboard.', 'success');
   const fail = () => showToast('Could not copy to clipboard.', 'error');
   if (navigator.clipboard?.writeText) {
     navigator.clipboard.writeText(val).then(done).catch(fail);
@@ -2515,7 +2528,7 @@ function closeSP() {
 
 // ── MODAL ─────────────────────────────────────────────
 const mMap = {
-  mClient:'client',mProduct:'product',mNumber:'number',mStatus:'status',mRemarks:'remarks',
+  mClient:'client',mProduct:'product',mEntryType:'entryType',mNumber:'number',mStatus:'status',mRemarks:'remarks',
   mPosted:'postedStatus',mPostedDate:'postedDate',mPostedHour:'postedHour',mPostedMin:'postedMin',
   mClientOSF:'clientOSF',mClientMRC:'clientMRC',
   mClientOTRF:'clientOTRF',mClientCF:'clientCF',mClientCPM:'clientCPM',mEffDate:'effDate',
@@ -2623,14 +2636,23 @@ function setSelectVal(el, val) {
     el.appendChild(opt); el.value=val;
   }
 }
+function updateEntryTypeField() {
+  const isOther = document.getElementById('mEntryType').value === 'Other';
+  const input = document.getElementById('mNumber');
+  document.getElementById('mNumberLabel').textContent = isOther ? 'Description' : 'Number';
+  input.placeholder = isOther ? 'e.g. 5 SESSIONS' : '+1 555 000 0000 or NA';
+  input.classList.toggle('is-description', isOther);
+  input.classList.remove('err');
+  input.removeAttribute('aria-invalid');
+}
 function clearMo() {
   resetDateMirror('single');
   Object.keys(mMap).forEach(id => {
-    const el = document.getElementById(id); if (el) el.value = id==='mStatus'?'Available':id==='mPosted'?'No':'';
+    const el = document.getElementById(id); if (el) el.value = id==='mStatus'?'Available':id==='mPosted'?'No':id==='mEntryType'?'Number':'';
   });
   resetFeeSelects(FEE_FIELDS);
   resetPostedTimeAct();
-  document.getElementById('mNumber')?.classList.remove('err');
+  updateEntryTypeField();
 }
 // The time action is a one-shot instruction, never a stored field — it always opens at "none"
 // so reopening an entry can't silently re-clear or re-stamp it.
@@ -2649,15 +2671,17 @@ function fillMo(r) {
     let v = (raw === undefined || raw === null) ? '' : (DATE_FIELDS.has(id) ? sanitizeDate(raw) : raw);
     if (id === 'mStatus') v = v || 'Available';
     if (id === 'mPosted') v = canonPostedStatus(v) || 'No';
+    if (id === 'mEntryType') v = entryTypeOf(r);
     if (el.tagName==='SELECT') setSelectVal(el,v); else el.value=v;
   });
+  updateEntryTypeField();
   FEE_FIELDS.forEach(([selId, inputId]) => {
     const key = mMap[inputId];
     if (key !== undefined) initFeeField(selId, inputId, r[key] || '');
   });
 }
 function openAdd() {
-  editId=null; document.getElementById('moTitle').textContent='Add Number';
+  editId=null; document.getElementById('moTitle').textContent='Add Entry';
   clearMo(); resetDeactSection('single');
   const btn = document.getElementById('mDeactBtn'); if (btn) btn.style.display = 'none';
   updatePinBtnState(null);
@@ -2671,7 +2695,7 @@ function openCopyById(id) {
   // A copy saves as a brand-new Firestore document. fillMo() copies only editable
   // business fields, so the source id, metadata and history stay with the original.
   editId=null;
-  document.getElementById('moTitle').textContent='Copy Number';
+  document.getElementById('moTitle').textContent='Copy Entry';
   fillMo(r); _editUpdatedAt=null; resetDeactSection('single');
   const btn = document.getElementById('mDeactBtn'); if (btn) btn.style.display = 'none';
   updatePinBtnState(null);
@@ -2680,7 +2704,7 @@ function openCopyById(id) {
 }
 function openEditById(id) {
   const r = DB.find(x => x.id===id); if (!r) return;
-  editId=id; document.getElementById('moTitle').textContent='Edit Number';
+  editId=id; document.getElementById('moTitle').textContent='Edit Entry';
   fillMo(r); resetDeactSection('single');
   const btn = document.getElementById('mDeactBtn'); if (btn) btn.style.display = '';
   updatePinBtnState(id);
@@ -2753,17 +2777,22 @@ async function saveRec() {
   const numVal = numEl?.value.trim();
   if (!numVal) {
     numEl?.classList.add('err');
-    showToast('Number field is required.', 'warning');
+    numEl?.setAttribute('aria-invalid', 'true');
+    const isOther = document.getElementById('mEntryType').value === 'Other';
+    showToast(isOther ? 'Enter a description.' : 'Enter a number or NA.', 'warning');
     numEl?.focus();
     return;
   }
   numEl?.classList.remove('err');
+  numEl?.removeAttribute('aria-invalid');
 
   if (effDateTouched && !actDateTouched) {
     document.getElementById('mActDate').value = document.getElementById('mEffDate').value;
   }
   const nd = {};
   Object.entries(mMap).forEach(([id,key]) => { const el=document.getElementById(id); if(el) nd[key]=el.value; });
+  nd.number = numVal;
+  nd.entryType = entryTypeOf(nd);
   nd.updatedBy = currentUser?.email || 'system';
   nd.updatedAt = new Date().toISOString();
   const currentRec = editId ? DB.find(r => r.id === editId) : null;
@@ -2811,6 +2840,7 @@ async function saveRec() {
   } else if (nd.postedHour) {
     nd.postedTimeHold = '';
   }
+  if (!('postedTimeAt' in nd)) stampEditedPostingTime(currentRec, nd);
 
   try {
     if (editId) {
@@ -2830,7 +2860,7 @@ async function saveRec() {
       // Record the field-level before/after so this edit can be reverted later from the Logs
       // page (not just from the transient toast below). Matches the bulk-edit log shape.
       const upFields = diffRecordChanges(oldRec, nd);
-      await addLog('Updated', `Updated number ${nd.number}`,
+      await addLog('Updated', `Updated entry ${nd.number}`,
         upFields.length ? {records:[updateChangeSummary(oldRec, nd, upFields)], fields:upFields} : {});
       refreshInventoryRecent();
       const stamped = await assignPostingTimes();
@@ -2841,9 +2871,11 @@ async function saveRec() {
         showUndoToast(`Updated ${nd.number}`, async () => {
           try {
             const {id:rid, ...oldData} = oldRec;
+            oldData.entryType = entryTypeOf(oldRec);
+            if ('postedTimeAt' in nd || stamped.includes(rid)) oldData.postedTimeAt ??= '';
             await fdb.collection('inventory').doc(rid).update(oldData);
             const i = DB.findIndex(r => r.id===rid);
-            if (i>-1) DB[i] = {...oldRec};
+            if (i>-1) DB[i] = {...oldRec, entryType:oldData.entryType};
             refreshInventoryRecent();
             propagateChange([rid]);
             await addLog('Updated', `Reverted ${oldRec.number} (undo edit)`);
@@ -2858,7 +2890,7 @@ async function saveRec() {
       nd.createdAt = new Date().toISOString();
       const ref = await fdb.collection('inventory').add(nd);
       nd.id = ref.id; DB.push(nd);
-      await addLog('Added', `Added number ${nd.number}`);
+      await addLog('Added', `Added entry ${nd.number}`);
       refreshInventoryRecent();
       const stamped = await assignPostingTimes();
       renderTbl(); closeMo();
@@ -2888,7 +2920,7 @@ function delRec(id) {
       await fdb.collection('inventory').doc(id).delete();
       DB = DB.filter(x => x.id!==id); fd = fd.filter(x => x.id!==id);
       persistentSelIds.delete(id);
-      if (r) await addLog('Deleted', `Deleted number ${r.number}`);
+      if (r) await addLog('Deleted', `Deleted entry ${r.number}`);
       renderTbl(); closeSP();
       propagateChange([], [id]);
       if (savedRec) {
@@ -2916,7 +2948,10 @@ async function handleCSV(e) {
   if (lines.length < 2) { showToast('CSV has no data rows.','warning'); e.target.value=''; return; }
   const hdr = parseCSVLine(lines[0]);
   const colMap = {};
-  hdr.forEach((h,i) => { const field=CSV_FIELD_MAP[h.trim()]; if(field) colMap[i]=field; });
+  hdr.forEach((h,i) => {
+    const field = CSV_FIELD_MAP[h.trim()];
+    if (field) colMap[i] = field;
+  });
   if (!Object.values(colMap).includes('number')) { showToast('CSV must have a "Number" column.','warning'); e.target.value=''; return; }
 
   const ops=[], warnings=[];
@@ -2931,7 +2966,14 @@ async function handleCSV(e) {
       const v = cols[idx]||'';
       nd[field] = (['client','product','provider','route'].includes(field)) ? v.toUpperCase() : v;
     });
-    if (!nd.number) { warnings.push(`Row ${i+1}: missing Number — skipped`); continue; }
+    nd.number = nd.number.trim();
+    if (!nd.number) { warnings.push(`Row ${i+1}: missing number or description — skipped`); continue; }
+    const type = (nd.entryType || '').trim().toLowerCase();
+    if (type && type !== 'number' && type !== 'other') {
+      warnings.push(`Row ${i+1}: Entry Type must be Number or Other — skipped`);
+      continue;
+    }
+    nd.entryType = entryTypeOf(nd);
     if (nd.status) {
       const trimmed = nd.status.trim();
       const matched = ['Active','Available','Reserved','Inactive'].find(s => s.toLowerCase() === trimmed.toLowerCase());
@@ -2954,9 +2996,8 @@ async function handleCSV(e) {
     });
     nd.updatedBy = currentUser?.email||'system';
     nd.updatedAt = batchUpdatedAt;
-    const ndNorm = normalizePhone(nd.number);
-    const isNA = String(nd.number).trim().toUpperCase() === 'NA';
-    const existing = isNA ? null : DB.find(r => normalizePhone(r.number) === ndNorm);
+    const ndNorm = isNAEntry(nd) ? '' : normalizePhone(nd.number);
+    const existing = ndNorm ? DB.find(r => !isNAEntry(r) && normalizePhone(r.number) === ndNorm) : null;
     if (existing) {
       // ── Deactivation via upload ──
       // A row bringing a NEW Deactivation Date, for a record that currently holds a
@@ -3057,14 +3098,13 @@ async function handleCSV(e) {
 }
 
 function dlSample() {
-  const row = ['TOKU','DID Local','+15550001234','Active','Sample','No','','','100.00','50.00','25.00','10.00','0.0050','2024-01-01','2024-01-15','Twilio','2023-12-15','2024-01-15','80.00','40.00','20.00','0.0040','SIP','Katherine Serrano','','DIDLOGIC'];
+  const row = ['TOKU','DID Local','+15550001234','Active','Sample','No','','','100.00','50.00','25.00','10.00','0.0050','2024-01-01','2024-01-15','Twilio','2023-12-15','2024-01-15','80.00','40.00','20.00','0.0040','SIP','Katherine Serrano','','DIDLOGIC','Number'];
   dlCSV([CSV_HEADERS,row], 'sample_inventory.csv');
   addLog('Exported','Downloaded sample CSV template');
 }
 
 function exportAll() {
-  const rows = DB.map(r => [r.client,r.product,r.number,r.status,r.remarks,canonPostedStatus(r.postedStatus),r.postedDate,r.postedHour?(r.postedHour+':'+(r.postedMin||'00')):'',r.clientOSF,r.clientMRC,r.clientOTRF,r.clientCF,r.clientCPM,r.effDate,r.actDate,r.provider,r.arrDate,r.provActDate,r.provOSF,r.provMRC,r.provOTRF,r.provCPM,r.typeSession,r.route,r.deactDate,r.prevClient]);
-  dlCSV([CSV_HEADERS,...rows], 'inventory_export.csv');
+  dlCSV([CSV_HEADERS,...DB.map(inventoryCSVRow)], 'inventory_export.csv');
   closeExportMenu();
   addLog('Exported', `Exported ${DB.length} records to CSV`);
 }
@@ -3133,19 +3173,43 @@ const GS_INTL_PREFIXES = [
   'BRAZIL','MEXICO','SAUDI','UAE','DUBAI','INTERNATIONAL','INTL'
 ];
 const gsIsIntl  = p => { const u = String(p||'').toUpperCase().trim(); return u.endsWith(' DID') || GS_INTL_PREFIXES.some(x => u.startsWith(x)); };
-const gsIsNANum = r => String(r.number||'').trim().toUpperCase() === 'NA';
 
 let _gsTokenClient = null;
 let _gsAccessToken = null;
 
 function gsRecordToRow(r) {
   return [
-    r.client||'', r.product||'', r.number||'', r.status||'', r.remarks||'',
-    canonPostedStatus(r.postedStatus), r.postedDate||'', r.postedHour?(r.postedHour+':'+(r.postedMin||'00')):'', r.clientOSF||'', r.clientMRC||'',
-    r.clientOTRF||'', r.clientCF||'', r.clientCPM||'', r.effDate||'', r.actDate||'',
-    r.provider||'', r.arrDate||'', r.provActDate||'', r.provOSF||'', r.provMRC||'',
-    r.provOTRF||'', r.provCPM||'', r.typeSession||'', r.route||'',
-    r.deactDate||'', r.prevClient||''
+    r.client ?? '', r.product ?? '', r.number ?? '', r.status ?? '', r.remarks ?? '',
+    canonPostedStatus(r.postedStatus), r.postedDate ?? '', r.postedHour ? (r.postedHour+':'+(r.postedMin||'00')) : '', r.clientOSF ?? '', r.clientMRC ?? '',
+    r.clientOTRF ?? '', r.clientCF ?? '', r.clientCPM ?? '', r.effDate ?? '', r.actDate ?? '',
+    r.provider ?? '', r.arrDate ?? '', r.provActDate ?? '', r.provOSF ?? '', r.provMRC ?? '',
+    r.provOTRF ?? '', r.provCPM ?? '', r.typeSession ?? '', r.route ?? '',
+    r.deactDate ?? '', r.prevClient ?? ''
+  ];
+}
+function inventoryCSVRow(record) {
+  return [...gsRecordToRow(record), entryTypeOf(record)];
+}
+
+function inventorySheetTabs(records) {
+  const international = [];
+  const naNumbers = [];
+  const products = new Map();
+  for (const record of records) {
+    const isInternational = gsIsIntl(record.product);
+    if (isInternational) international.push(record);
+    if (isNAEntry(record)) {
+      naNumbers.push(record);
+    } else if (record.product && !isInternational) {
+      if (!products.has(record.product)) products.set(record.product, []);
+      products.get(record.product).push(record);
+    }
+  }
+  return [
+    {name:'All Data', records},
+    ...(international.length ? [{name:'International', records:international}] : []),
+    ...(naNumbers.length ? [{name:'NA Numbers', records:naNumbers}] : []),
+    ...[...products.keys()].sort().map(name => ({name, records:products.get(name)}))
   ];
 }
 
@@ -3229,22 +3293,8 @@ async function doGSSync(spreadsheetId) {
     showToast('Syncing to Google Sheets…', 'info', 60000);
     const base = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}`;
 
-    const HEADERS = ['Client','Product','Number','Status','Remarks','Posted Status','Posted Date','Posted Time',
-      'Client OSF','Client MRC','Client OTRF','Client Channel Fee','Client CPM',
-      'Effective Date','Activated Date','Provider','Arrival Date','Provider Activation Date',
-      'Provider OSF','Provider MRC','Provider OTRF','Provider CPM',
-      'Type / Session','Route Request by','Deactivation Date','Previous Client'];
-
-    // Build tab list
-    const intlRecords = DB.filter(r => gsIsIntl(r.product));
-    const naRecords   = DB.filter(r => gsIsNANum(r));
-    const localProds  = [...new Set(DB.map(r => r.product).filter(p => p && !gsIsIntl(p)))].sort();
-    const tabs = [
-      { name: 'All Data',      records: DB },
-      ...(intlRecords.length ? [{ name: 'International', records: intlRecords }] : []),
-      ...(naRecords.length   ? [{ name: 'NA Numbers',    records: naRecords    }] : []),
-      ...localProds.map(p => ({ name: p.slice(0,100), records: DB.filter(r => r.product===p && !gsIsNANum(r)) })).filter(t => t.records.length)
-    ];
+    const HEADERS = INVENTORY_SHEET_HEADERS;
+    const tabs = inventorySheetTabs(DB).map(tab => ({...tab, name:tab.name.slice(0,100)}));
 
     // 1 — Get existing sheets
     const info = await gsAPI('GET', base);
@@ -3338,30 +3388,6 @@ async function doGSSync(spreadsheetId) {
 function exportGoogleSheets() {
   if (typeof XLSX === 'undefined') { showToast('Excel library not loaded yet. Try again in a moment.','warning'); return; }
 
-  function recordToRow(r) {
-    return {
-      'Client': r.client||'', 'Product': r.product||'', 'Number': r.number||'',
-      'Status': r.status||'', 'Remarks': r.remarks||'', 'Posted Status': canonPostedStatus(r.postedStatus),
-      'Posted Date': r.postedDate||'', 'Posted Time': r.postedHour?(r.postedHour+':'+(r.postedMin||'00')):'', 'Client OSF': r.clientOSF||'', 'Client MRC': r.clientMRC||'',
-      'Client OTRF': r.clientOTRF||'', 'Client Channel Fee': r.clientCF||'', 'Client CPM': r.clientCPM||'',
-      'Effective Date': r.effDate||'', 'Activated Date': r.actDate||'', 'Provider': r.provider||'',
-      'Arrival Date': r.arrDate||'', 'Provider Activation Date': r.provActDate||'',
-      'Provider OSF': r.provOSF||'', 'Provider MRC': r.provMRC||'', 'Provider OTRF': r.provOTRF||'',
-      'Provider CPM': r.provCPM||'', 'Type / Session': r.typeSession||'',
-      'Route Request by': r.route||'', 'Deactivation Date': r.deactDate||'', 'Previous Client': r.prevClient||''
-    };
-  }
-
-  // Country-name prefixes that indicate an international product
-  const INTL_PREFIXES = [
-    'USA','AUSTRALIA','UK','UNITED KINGDOM','SINGAPORE','CANADA','JAPAN',
-    'HONG KONG','MALAYSIA','INDONESIA','INDIA','CHINA','KOREA','TAIWAN',
-    'THAILAND','VIETNAM','NEW ZEALAND','GERMANY','FRANCE','ITALY','SPAIN',
-    'BRAZIL','MEXICO','SAUDI','UAE','DUBAI','INTERNATIONAL','INTL'
-  ];
-  const isIntl  = p => { const u = String(p||'').toUpperCase().trim(); return u.endsWith(' DID') || INTL_PREFIXES.some(x => u.startsWith(x)); };
-  const isNANum = r => String(r.number||'').trim().toUpperCase() === 'NA';
-
   // Safe Excel sheet name: max 31 chars, no \ / ? * [ ] :
   const usedNames = new Set();
   function sheetName(raw) {
@@ -3375,40 +3401,17 @@ function exportGoogleSheets() {
     return n;
   }
 
-  function makeSheet(records) {
-    const rows = records.map(recordToRow);
-    return styleExcelSheet(XLSX.utils.json_to_sheet(rows.length ? rows : [recordToRow({})]));
-  }
-
   const wb = XLSX.utils.book_new();
-
-  // Tab 1 — All Data
-  XLSX.utils.book_append_sheet(wb, makeSheet(DB), sheetName('All Data'));
-
-  // International tab
-  const intlRecords = DB.filter(r => isIntl(r.product));
-  if (intlRecords.length) {
-    XLSX.utils.book_append_sheet(wb, makeSheet(intlRecords), sheetName('International'));
+  const tabs = inventorySheetTabs(DB);
+  for (const {name, records} of tabs) {
+    const rows = [INVENTORY_SHEET_HEADERS, ...records.map(gsRecordToRow)];
+    const sheet = styleExcelSheet(XLSX.utils.aoa_to_sheet(rows));
+    XLSX.utils.book_append_sheet(wb, sheet, sheetName(name));
   }
-
-  // NA Numbers tab
-  const naRecords = DB.filter(r => isNANum(r));
-  if (naRecords.length) {
-    XLSX.utils.book_append_sheet(wb, makeSheet(naRecords), sheetName('NA Numbers'));
-  }
-
-  // Per-product tabs (local/domestic products only, sorted — NA numbers excluded, they're in NA Numbers tab)
-  const localProducts = [...new Set(DB.map(r => r.product).filter(p => p && !isIntl(p)))].sort();
-  localProducts.forEach(product => {
-    const recs = DB.filter(r => r.product === product && !isNANum(r));
-    if (!recs.length) return;
-    XLSX.utils.book_append_sheet(wb, makeSheet(recs), sheetName(product));
-  });
 
   XLSX.writeFile(wb, 'inventory_sheets.xlsx');
   closeExportMenu();
-  const tabCount = 1 + (intlRecords.length?1:0) + (naRecords.length?1:0) + localProducts.length;
-  addLog('Exported', `Exported to Google Sheets format — ${DB.length} records across ${tabCount} tabs`);
+  addLog('Exported', `Exported to Google Sheets format — ${DB.length} records across ${tabs.length} tabs`);
 }
 
 function exportPDF() {
@@ -3460,8 +3463,7 @@ function isBackupDue() {
 
 // Whole-inventory CSV (same columns/order as the manual "Export to CSV").
 function buildBackupCSV() {
-  const rows = DB.map(r => [r.client,r.product,r.number,r.status,r.remarks,canonPostedStatus(r.postedStatus),r.postedDate,r.postedHour?(r.postedHour+':'+(r.postedMin||'00')):'',r.clientOSF,r.clientMRC,r.clientOTRF,r.clientCF,r.clientCPM,r.effDate,r.actDate,r.provider,r.arrDate,r.provActDate,r.provOSF,r.provMRC,r.provOTRF,r.provCPM,r.typeSession,r.route,r.deactDate,r.prevClient]);
-  return csvString([CSV_HEADERS, ...rows]);
+  return csvString([CSV_HEADERS, ...DB.map(inventoryCSVRow)]);
 }
 
 // UTF-8-safe base64 (handles the BOM and any non-Latin1 characters).
@@ -3896,6 +3898,7 @@ function logRecordSummary(r) {
   return {
     id: r?.id || '',
     number: r?.number || '',
+    entryType: entryTypeOf(r),
     client: r?.client || '',
     product: r?.product || '',
     status: r?.status || '',
@@ -3914,7 +3917,7 @@ function changeSummary(changes) {
 }
 function inferredLogChanges(r, log) {
   if (log?.action !== 'Updated' || !Array.isArray(log.fields)) return [];
-  const current = DB.find(x => (r.id && x.id === r.id) || (r.number && x.number === r.number));
+  const current = findRevertTarget(r);
   if (!current) return [];
   return log.fields.map(field => {
     if (!(field in r)) return null;
@@ -4009,6 +4012,7 @@ function diffRecordChanges(oldRec, newData) {
   const out = [];
   Object.keys(FIELD_LABELS).forEach(f => {
     if (!(f in newData)) return;                        // field wasn't part of this write
+    if (f === 'entryType' && entryTypeOf(oldRec) === entryTypeOf(newData)) return;
     const from = oldRec?.[f] ?? '', to = newData[f] ?? '';
     if (String(from) !== String(to)) out.push(f);
   });
@@ -4020,10 +4024,16 @@ function updateChangeSummary(oldRec, newData, fields) {
   return {
     id:      oldRec?.id || '',
     number:  (newData.number  ?? oldRec?.number)  || '',
+    entryType: entryTypeOf({entryType: newData.entryType ?? oldRec?.entryType}),
     client:  (newData.client  ?? oldRec?.client)  || '',
     product: (newData.product ?? oldRec?.product) || '',
     status:  (newData.status  ?? oldRec?.status)  || '',
-    changes: fields.map(f => ({field:f, label:FIELD_LABELS[f]||f, from: oldRec?.[f] ?? '', to: newData[f] ?? ''}))
+    changes: fields.map(f => ({
+      field: f,
+      label: FIELD_LABELS[f] || f,
+      from: f === 'entryType' ? entryTypeOf(oldRec) : (oldRec?.[f] ?? ''),
+      to: f === 'entryType' ? entryTypeOf(newData) : (newData[f] ?? '')
+    }))
   };
 }
 function canRevertLog(log) {
@@ -4042,10 +4052,10 @@ function logRevertControl(log) {
   if (!canRevertLog(log)) return '';
   return `<div class="log-revert-wrap"><button type="button" class="log-revert-btn" data-tooltip="Restore the values this change replaced" onclick="event.stopPropagation();revertLog('${esc(log.id)}')">↩ Revert</button></div>`;
 }
-// The record still present for a logged change (by id first, then number if it was recreated).
+// Use the id for descriptions and NA, since either can be shared by multiple entries.
 function findRevertTarget(rec) {
   return (rec.id && DB.find(r => r.id === rec.id)) ||
-         (rec.number && DB.find(r => r.number === rec.number)) || null;
+         (rec.number && !isNAEntry(rec) && DB.find(r => !isNAEntry(r) && r.number === rec.number)) || null;
 }
 function revertLog(logId) {
   const log = LOGS.find(l => l.id === logId) || fl.find(l => l.id === logId);
@@ -4082,12 +4092,15 @@ async function performLogRevert(logId) {
   const recs = (log.records || []).filter(r => Array.isArray(r.changes) && r.changes.length);
   const now = new Date().toISOString();
   const by  = currentUser?.email || 'system';
+  const revertsPostingTime = recs.some(r => r.changes.some(c => c.field === 'postedHour' || c.field === 'postedMin'));
+  const postingStamp = revertsPostingTime ? new Date(nextPostingStampMs()).toISOString() : undefined;
   const ops = [], revRecords = [], missing = [];
   for (const rec of recs) {
     const target = findRevertTarget(rec);
     if (!target) { missing.push(rec.number || rec.id || '?'); continue; }
     const upd = {};
     rec.changes.forEach(c => { upd[c.field] = c.from ?? ''; });
+    stampEditedPostingTime(target, upd, postingStamp);
     upd.updatedBy = by; upd.updatedAt = now;
     ops.push({ id: target.id, upd });
     revRecords.push(updateChangeSummary(target, upd, rec.changes.map(c => c.field)));
@@ -4178,8 +4191,7 @@ function goToLPage(target) {
 function dlSelected() {
   const ids = getCheckedIds(); if (!ids.length) return;
   const rows = ids.map(id => DB.find(r => r.id===id)).filter(Boolean);
-  const data = rows.map(r => [r.client,r.product,r.number,r.status,r.remarks,canonPostedStatus(r.postedStatus),r.postedDate,r.postedHour?(r.postedHour+':'+(r.postedMin||'00')):'',r.clientOSF,r.clientMRC,r.clientOTRF,r.clientCF,r.clientCPM,r.effDate,r.actDate,r.provider,r.arrDate,r.provActDate,r.provOSF,r.provMRC,r.provOTRF,r.provCPM,r.typeSession,r.route,r.deactDate,r.prevClient]);
-  dlCSV([CSV_HEADERS,...data], `selected_${ids.length}_entries.csv`);
+  dlCSV([CSV_HEADERS,...rows.map(inventoryCSVRow)], `selected_${ids.length}_entries.csv`);
   addLog('Exported', `Downloaded ${ids.length} selected record${ids.length!==1?'s':''}`);
 }
 
@@ -4326,10 +4338,13 @@ async function saveBulkEdit() {
 
   // Save original field values for undo
   const dataFields = Object.keys(updates).filter(k => k!=='updatedBy' && k!=='updatedAt');
+  const editsPostingTime = 'postedHour' in updates || 'postedMin' in updates;
+  const postingStamp = editsPostingTime ? new Date(nextPostingStampMs()).toISOString() : undefined;
   const savedRecs = ids.map(id => {
     const r = DB.find(x => x.id===id); if (!r) return null;
     const saved = {id};
     dataFields.forEach(f => { saved[f] = r[f] !== undefined ? r[f] : ''; });
+    if (editsPostingTime) saved.postedTimeAt = r.postedTimeAt || '';
     return saved;
   }).filter(Boolean);
   const affectedRecords = ids.map(id => DB.find(r => r.id===id)).filter(Boolean).map(r => bulkChangeSummary(r, dataFields, updates));
@@ -4342,6 +4357,7 @@ async function saveBulkEdit() {
       ids.slice(i,i+CHUNK).forEach(id => {
         const rec = DB.find(r => r.id===id);
         const recordUpdates = {...updates};
+        stampEditedPostingTime(rec, recordUpdates, postingStamp);
         applyReservationHistory(rec, {...rec, ...recordUpdates}, recordUpdates, updates.updatedAt, updates.updatedBy);
         perRecordUpdates.set(id, recordUpdates);
         b.update(fdb.collection('inventory').doc(id), recordUpdates);
@@ -4462,7 +4478,7 @@ function openPostingTimeDialog(mode) {
     // Pre-fill with the figure the run would reach on its own: the latest time left once these
     // rows are cleared, +1. After a Clear that is the real last posted value, so the usual case
     // is confirm-and-go; typing over it stays available as the escape hatch.
-    const anchor = latestPostedAnchor(new Set(targets.map(r => r.id)));
+    const anchor = latestPostedInfo(new Set(targets.map(r => r.id)));
     const now    = new Date();
     const dflt   = anchor ? stepMinute(anchor.h, anchor.m) : { h: now.getHours(), m: now.getMinutes() };
     document.getElementById('rtStartHour').value = pad2(dflt.h);
