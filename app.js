@@ -265,8 +265,8 @@ function stampEditedPostingTime(previous, changes, stamp) {
   if (String(hour) === String(oldHour) && String(minute) === String(oldMinute)) return;
   changes.postedTimeAt = hour === '' ? '' : (stamp ?? new Date(nextPostingStampMs()).toISOString());
 }
-// Prefer actual postings in the header and show the assignment sequence until
-// the first confirmed posting. The planner always uses the assignment sequence.
+// Prefer actual postings in the header. Fall back to the assignment sequence
+// until the first confirmed posting.
 function updateLastPosted() {
   const el = document.getElementById('lastPostedTime');
   if (!el) return;
@@ -289,8 +289,8 @@ function updateLastPosted() {
 // Stamp a posting time on each "For Posting" entry that doesn't have one yet. A time already
 // on a record is never rewritten — not by a later save, an import or a bulk edit — so the run
 // only ever grows forward and nothing already on the board shifts under the user. Each new
-// entry continues from the most recently assigned time, +1 minute (wrapping
-// 23:59 → 00:00): with 23:10 the latest, the next entry lands on 23:11, the one after 23:12.
+// entry starts from the confirmed Last posted time, +1 minute, skipping minutes
+// already held by other queued entries (23:59 wraps to 00:00).
 // When no entry carries a time at all the run seeds at the current clock time. Where several
 // are stamped at once (a CSV upload, a bulk edit) the bottom row of the table is the earliest
 // and each row above it is +1 minute.
@@ -313,7 +313,16 @@ function planPostingTimes(rows, seed) {
   const pendingIds = new Set(ordered.map(r => r.id));
 
   let cur;
-  const anchor = seed ? null : latestPostingTime({exclude: pendingIds});
+  const posted = seed ? null : latestConfirmedPosting();
+  const anchor = seed ? null : posted || latestPostingTime({exclude: pendingIds});
+  const occupied = new Set();
+  if (posted) {
+    for (const row of DB) {
+      if (pendingIds.has(row.id) || canonPostedStatus(row.postedStatus) !== 'For Posting') continue;
+      const info = recordPostingTime(row);
+      if (info) occupied.add(info.time);
+    }
+  }
   if (seed) {
     cur = { h: seed.h, m: seed.m };                             // caller pinned the start time
   } else if (anchor) {
@@ -323,10 +332,21 @@ function planPostingTimes(rows, seed) {
     cur = { h: n.getHours(), m: n.getMinutes() };               // seed at the current clock time
   }
 
-  // Earlier cycles may contain the same HH:MM values. Keep counting through the full range.
+  // A full day of queued minutes must not block the next cycle.
+  const minutesPerDay = 24 * 60;
+  if (occupied.size === minutesPerDay) {
+    const last = latestPostingTime({exclude: pendingIds});
+    cur = stepMinute(last.h, last.m);
+  }
   const plan = new Map();
   for (const row of ordered) {
-    plan.set(row.id, `${pad2(cur.h)}:${pad2(cur.m)}`);
+    let time = `${pad2(cur.h)}:${pad2(cur.m)}`;
+    while (occupied.size < minutesPerDay && occupied.has(time)) {
+      cur = stepMinute(cur.h, cur.m);
+      time = `${pad2(cur.h)}:${pad2(cur.m)}`;
+    }
+    plan.set(row.id, time);
+    occupied.add(time);
     cur = stepMinute(cur.h, cur.m);
   }
   return plan;
@@ -4455,13 +4475,8 @@ async function saveBulkEdit() {
 //
 //   Clear Time  empties HH:MM and stops there. The rows keep their "For Posting" status and
 //               simply show no time.
-//   Reset Time  renumbers the rows as one run starting from the latest time still on the
-//               board + 1 — which, once a Clear has removed a wrong series, is the genuine
-//               last posted value.
-//
-// That split is the fix for a wrong series: Clear the bad rows first so their times stop
-// counting, then Reset them. Resetting them while they still hold the wrong times just
-// anchors the new run back onto those same wrong times.
+//   Reset Time  renumbers the selected rows using Last posted or a manually
+//               chosen starting time.
 function clearSelectedPostingTimes() { openPostingTimeDialog('clear'); }
 function resetSelectedPostingTimes() { openPostingTimeDialog('reset'); }
 
@@ -4484,30 +4499,26 @@ function openPostingTimeDialog(mode) {
   document.getElementById('resetTimeTitle').textContent =
     `${reset ? 'Reset' : 'Clear'} the posting time on ${targets.length} record${targets.length!==1?'s':''}?`;
   document.getElementById('resetTimeFoot').textContent = reset
-    ? 'The bottom row gets the start time and each row above it is +1 minute. Undo is offered right after.'
+    ? 'Times are assigned from the bottom row up. You can undo the change after saving.'
     : 'The rows keep their “For Posting” status — only the time is emptied. Use Reset Time next to renumber them.';
 
-  // Reads the start time straight off the selects, so the preview and the confirm button
-  // always work from whatever is showing right now.
+  let defaultStart = '';
+  // Leave the generated start automatic unless the user changes it.
   const currentSeed = () => {
     if (!reset) return null;
     const hh = document.getElementById('rtStartHour').value;
     const mm = document.getElementById('rtStartMin').value;
-    return hh === '' ? null : { h: parseInt(hh,10)||0, m: parseInt(mm||'0',10)||0 };  // blank = derive it
+    if (!hh || `${hh}:${mm || '00'}` === defaultStart) return null;
+    return {h: Number(hh), m: Number(mm || '00')};
   };
+  const targetIds = new Set(targets.map(r => r.id));
+  const pendingRows = () => orderEditedFirst([...targetIds]).filter(r => targetIds.has(r.id) || (
+    canonPostedStatus(r.postedStatus) === 'For Posting'
+    && (r.postedHour === '' || r.postedHour == null) && !r.postedTimeHold));
   // Shows each row as "now → next". The projection runs the real planner over the order the
   // rows will actually land in after the save, so what is listed is what gets written.
   const renderPreview = () => {
-    let plan = null;
-    if (reset) {
-      const targetIds = new Set(targets.map(r => r.id));
-      // What assignPostingTimes() will see once these rows are cleared: the targets, plus any
-      // "For Posting" row that is already blank and not being held.
-      const pending = orderEditedFirst([...targetIds]).filter(r => targetIds.has(r.id) || (
-        canonPostedStatus(r.postedStatus) === 'For Posting'
-        && (r.postedHour === '' || r.postedHour == null) && !r.postedTimeHold));
-      plan = planPostingTimes(pending, currentSeed());
-    }
+    const plan = reset ? planPostingTimes(pendingRows(), currentSeed()) : null;
     const rows = targets.slice(0,5).map(r => {
       const from = r.postedHour ? `${r.postedHour}:${r.postedMin || '00'}` : 'blank';
       const to   = reset ? (plan.get(r.id) || '—') : 'blank';
@@ -4525,17 +4536,14 @@ function openPostingTimeDialog(mode) {
   // The start time only belongs to Reset; Clear has nothing to seed.
   document.getElementById('rtStartWrap').style.display = reset ? '' : 'none';
   if (reset) {
-    // Pre-fill with the figure the run would reach on its own: the latest time left once these
-    // rows are cleared, +1. After a Clear that is the real last posted value, so the usual case
-    // is confirm-and-go; typing over it stays available as the escape hatch.
-    const anchor = latestPostingTime({exclude: new Set(targets.map(r => r.id))});
-    const now    = new Date();
-    const dflt   = anchor ? stepMinute(anchor.h, anchor.m) : { h: now.getHours(), m: now.getMinutes() };
-    document.getElementById('rtStartHour').value = pad2(dflt.h);
-    document.getElementById('rtStartMin').value  = pad2(dflt.m);
-    document.getElementById('rtStartNote').textContent = anchor
-      ? `One past ${pad2(anchor.h)}:${pad2(anchor.m)}, the latest time left on the board. Change it only if that time is wrong.`
-      : 'Nothing else on the board carries a time, so this fell back to the clock. Type the time the series should start at.';
+    defaultStart = planPostingTimes(pendingRows()).values().next().value;
+    const [hour, minute] = defaultStart.split(':');
+    document.getElementById('rtStartHour').value = hour;
+    document.getElementById('rtStartMin').value  = minute;
+    const posted = latestConfirmedPosting();
+    document.getElementById('rtStartNote').textContent = posted
+      ? `Based on Last posted (${posted.time}). Times already assigned to other queued rows are kept.`
+      : 'Based on the latest assigned time or the current clock. You can enter a different start time.';
     // Retype the start and the listed times follow. Assigned (not addEventListener) so
     // reopening the dialog replaces the handler instead of stacking another one.
     document.getElementById('rtStartHour').onchange = renderPreview;
