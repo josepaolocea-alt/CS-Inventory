@@ -207,28 +207,28 @@ function latestPostingTime({exclude} = {}) {
   return latest;
 }
 
+function localDateKey(value) {
+  if (!value) return '';
+  const stamp = new Date(value);
+  if (!Number.isFinite(stamp.getTime())) return '';
+  return `${stamp.getFullYear()}-${pad2(stamp.getMonth() + 1)}-${pad2(stamp.getDate())}`;
+}
+
 // Prefer the recorded posting date. When it is blank, use the local day the
 // time was assigned, or the record's creation day for older data.
 function confirmedPostingDay(record) {
-  const date = sanitizeDate(record.postedDate);
-  if (date) return date;
-  for (const value of [record.postedTimeAt, record.createdAt]) {
-    if (!value) continue;
-    const stamp = new Date(value);
-    if (Number.isFinite(stamp.getTime())) {
-      return `${stamp.getFullYear()}-${pad2(stamp.getMonth() + 1)}-${pad2(stamp.getDate())}`;
-    }
-  }
-  return '';
+  return sanitizeDate(record.postedDate) || localDateKey(record.postedTimeAt) || localDateKey(record.createdAt);
 }
 
 function latestConfirmedPosting() {
   let latest = null, latestKey = '';
   let undated = null;
+  const assigned = [];
   for (const r of DB) {
     if (canonPostedStatus(r.postedStatus) !== 'Posted') continue;
     const info = recordPostingTime(r);
     if (!info) continue;
+    if (r.postedTimeAt) assigned.push(info);
     const date = confirmedPostingDay(r);
     if (!date) {
       if (!undated || info.time > undated.time) undated = info;
@@ -240,9 +240,23 @@ function latestConfirmedPosting() {
       latestKey = key;
     }
   }
-  // Legacy rows without any date metadata can still advance the counter. A
-  // known earlier day, in contrast, cannot override a confirmed rollover.
-  return undated && (!latest || undated.time > latest.time) ? undated : latest;
+  if (!latest) return undated;
+
+  // The stored posting date can be backdated independently of the clock
+  // sequence. A newly assigned higher minute can advance the sequence if it
+  // was recorded on or after its latest posting day.
+  const day = latestKey.slice(0, 10);
+  const lastAssignment = Math.max(
+    Date.parse(`${day}T00:00:00`) || 0,
+    Date.parse(latest.rec.postedTimeAt || '') || Date.parse(latest.rec.createdAt || '') || 0
+  );
+  for (const info of assigned) {
+    if (info.time > latest.time && Date.parse(info.rec.postedTimeAt) > lastAssignment) {
+      latest = info;
+    }
+  }
+  // Legacy rows without date metadata can still advance the counter.
+  return undated && undated.time > latest.time ? undated : latest;
 }
 
 // Keep assignments ordered even when a new save follows a batch within milliseconds.
